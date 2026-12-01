@@ -193,7 +193,7 @@ fun SearchScreen(navController: NavHostController, onBackPressed: () -> Unit, on
                         Text("Ничего не нашлось по запросу «$query»", color = ZenithOnSurfaceVariant)
                     } else {
                         LazyVerticalGrid(columns = GridCells.Fixed(5), horizontalArrangement = Arrangement.spacedBy(ZenithDimens.paddingSM), verticalArrangement = Arrangement.spacedBy(ZenithDimens.paddingM)) {
-                            items(state.results, key = { it.id }) { movie -> MovieCard(movie = movie, onClick = { onMovieClick(movie.id) }) }
+                            items(state.results.distinctBy { it.id }, key = { it.id }) { movie -> MovieCard(movie = movie, onClick = { onMovieClick(movie.id) }) }
                         }
                     }
                 }

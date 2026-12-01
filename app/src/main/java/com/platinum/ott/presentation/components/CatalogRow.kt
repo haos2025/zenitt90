@@ -72,7 +72,7 @@ fun CatalogRow(
             horizontalArrangement  = Arrangement.spacedBy(16.dp)
         ) {
             items(
-                items = movies,
+                items = movies.distinctBy { it.id },
                 key   = { it.id }   // стабильные ключи для Compose-рекомпозиции
             ) { movie ->
                 // Срабатывает, когда карточка КОМПОЗИРУЕТСЯ — LazyRow композирует

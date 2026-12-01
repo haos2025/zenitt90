@@ -69,7 +69,7 @@ fun PhoneCatalogRow(
             contentPadding = PaddingValues(horizontal = ZenithDimens.paddingM),
             horizontalArrangement = Arrangement.spacedBy(ZenithDimens.paddingS)
         ) {
-            items(movies, key = { it.id }) { movie ->
+            items(movies.distinctBy { it.id }, key = { it.id }) { movie ->
                 LaunchedEffect(movie.id) { onResolvePoster(movie, posterWidthPx) }
                 MovieCard(
                     title = movie.title, year = movie.year,

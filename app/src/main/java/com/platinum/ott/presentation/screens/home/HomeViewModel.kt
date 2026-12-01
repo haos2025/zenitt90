@@ -160,7 +160,8 @@ class HomeViewModel @Inject constructor(
             }
 
             catalogDeferred.await().onSuccess {
-                val allMovies = cachedPlaylistMovies + it.movies
+                // distinctBy: backend (Archive.org) может вернуть один и тот же id дважды — дубль в LazyRow роняет приложение.
+                val allMovies = (cachedPlaylistMovies + it.movies).distinctBy { m -> m.id }
                 val ok = HomeUiState.Success(
                     movies = allMovies,
                     page = it.currentPage,
@@ -236,7 +237,7 @@ class HomeViewModel @Inject constructor(
                 .onSuccess { result ->
                     val existing = _uiState.value as? HomeUiState.Success ?: return@onSuccess
                     _uiState.value = existing.copy(
-                        movies = existing.movies + result.movies,
+                        movies = (existing.movies + result.movies).distinctBy { m -> m.id },
                         page = result.currentPage,
                         isLoadingMore = false
                     )

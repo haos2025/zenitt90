@@ -64,6 +64,8 @@ fun <T> CardCollection(
 ) {
     val appearance = LocalAppearance.current
     val style = appearance.styleOf(section, isTv)
+    // Ключи в Lazy-списках должны быть уникальны — дубль роняет приложение, поэтому отбрасываем повторы.
+    val uniq = items.distinctBy { key(it) }
     if (style == CardStyle.LIST && listMinWidth != null) {
         LazyVerticalGrid(
             columns = GridCells.Adaptive(listMinWidth * appearance.sizeMultiplier),
@@ -72,13 +74,13 @@ fun <T> CardCollection(
             horizontalArrangement = Arrangement.spacedBy(horizontalGap),
             verticalArrangement = Arrangement.spacedBy(ZenithDimens.paddingS)
         ) {
-            gridItemsIndexed(items, key = { _, item -> key(item) }) { index, item -> listItem(item, index) }
+            gridItemsIndexed(uniq, key = { _, item -> key(item) }) { index, item -> listItem(item, index) }
         }
         return
     }
     if (style == CardStyle.LIST) {
         LazyColumn(modifier, contentPadding = contentPadding, verticalArrangement = Arrangement.spacedBy(ZenithDimens.paddingS)) {
-            itemsIndexed(items, key = { _, item -> key(item) }) { index, item -> listItem(item, index) }
+            itemsIndexed(uniq, key = { _, item -> key(item) }) { index, item -> listItem(item, index) }
         }
         return
     }
@@ -89,7 +91,7 @@ fun <T> CardCollection(
     val cellMin = if (wide) posterHeight * 0.7f * (16f / 9f) else posterWidth
     if (isTv && appearance.tvLayout == TvLayout.CAROUSEL) {
         LazyRow(modifier, contentPadding = contentPadding, horizontalArrangement = Arrangement.spacedBy(horizontalGap)) {
-            itemsIndexed(items, key = { _, item -> key(item) }) { index, item -> cardItem(item, index, wide) }
+            itemsIndexed(uniq, key = { _, item -> key(item) }) { index, item -> cardItem(item, index, wide) }
         }
     } else {
         LazyVerticalGrid(
@@ -99,7 +101,7 @@ fun <T> CardCollection(
             horizontalArrangement = Arrangement.spacedBy(horizontalGap),
             verticalArrangement = Arrangement.spacedBy(verticalGap)
         ) {
-            gridItemsIndexed(items, key = { _, item -> key(item) }) { index, item -> cardItem(item, index, wide) }
+            gridItemsIndexed(uniq, key = { _, item -> key(item) }) { index, item -> cardItem(item, index, wide) }
         }
     }
 }
