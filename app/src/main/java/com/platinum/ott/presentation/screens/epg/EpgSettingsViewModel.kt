@@ -1,6 +1,8 @@
 package com.platinum.ott.presentation.screens.epg
 
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import com.platinum.ott.core.SessionGraph
 import com.platinum.ott.data.repository.EpgStatus
