@@ -1,5 +1,6 @@
 package com.platinum.ott.presentation.screens.epg
 
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.lifecycle.ViewModel
 import com.platinum.ott.core.SessionGraph
 import com.platinum.ott.data.repository.EpgStatus
@@ -22,6 +23,30 @@ class EpgSettingsViewModel @Inject constructor(
     val status: StateFlow<EpgStatus> = sessionGraph.playlistSourceRepository.epgStatus
 
     fun refresh() = sessionGraph.playlistSourceRepository.startEpgRefresh()
+
+    /** Свои адреса XMLTV (через пробел или запятую). */
+    fun getCustomUrls(): String = sessionGraph.playlistSourceRepository.getCustomEpgUrls()
+    fun setCustomUrls(value: String) = sessionGraph.playlistSourceRepository.setCustomEpgUrls(value)
+}
+
+/** Ввод своих адресов программы (XMLTV): для плейлистов, где в шапке нет url-tvg. */
+@androidx.compose.runtime.Composable
+fun EpgCustomUrlDialog(initial: String, onSave: (String) -> Unit, onDismiss: () -> Unit) {
+    var text by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(initial) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { androidx.compose.material3.Text("Свой адрес программы (XMLTV)") },
+        text = {
+            androidx.compose.material3.OutlinedTextField(
+                value = text, onValueChange = { text = it },
+                label = { androidx.compose.material3.Text("http://…/epg.xml.gz") },
+                placeholder = { androidx.compose.material3.Text("Несколько адресов — через пробел") },
+                modifier = androidx.compose.ui.Modifier.fillMaxWidth()
+            )
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = { onSave(text) }) { androidx.compose.material3.Text("Сохранить") } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { androidx.compose.material3.Text("Отмена") } }
+    )
 }
 
 /** Короткое описание состояния для шапки экрана (общее для ТВ и телефона). */

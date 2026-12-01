@@ -61,6 +61,7 @@ class SessionGraph @Inject constructor(
     lateinit var channelMatchingRepository: ChannelMatchingRepository; private set
     // Скрытые каналы и категории (заменили подписки на каналы) — см. HiddenChannelsStore.
     lateinit var hiddenChannelsStore: HiddenChannelsStore; private set
+    lateinit var parentalControl: ParentalControl; private set
     // Ручные правки каналов (категория, номер, порядок категорий), которые обновление источника не затирает.
     lateinit var channelUserEditsStore: ChannelUserEditsStore; private set
     // Читающая/управляющая сторона того же слоя (список каналов для UI,
@@ -77,6 +78,9 @@ class SessionGraph @Inject constructor(
     lateinit var epgProgramRepository: EpgProgramRepository; private set
     lateinit var tmdbApi: TmdbApiService; private set
     lateinit var tmdbRepository: TmdbRepository; private set
+    // Лента подборок (как плагин SURS для Lampa) — на том же TMDB-клиенте, что и tmdbApi.
+    lateinit var feedPreferences: com.platinum.ott.feed.FeedPreferences; private set
+    lateinit var feedRepository: com.platinum.ott.feed.FeedRepository; private set
     lateinit var syncRepository: SyncRepository; private set
     // Отдельный канал, независимый от syncRepository выше (PROMPT_LOCAL_SYNC_V1.md) —
     // см. обоснование в LocalSyncDtos.kt/LocalSyncRepository.kt.
@@ -129,8 +133,10 @@ class SessionGraph @Inject constructor(
         val okHttpClient = RetrofitFactory.createOkHttpClient(authPreferences, timeoutSeconds = timeoutSeconds)
         val api = RetrofitFactory.createApi(okHttpClient)
         channelUserEditsStore = ChannelUserEditsStore(appContext)
-        channelMatchingRepository = ChannelMatchingRepository(database.channelDao(), database.channelStreamDao(), channelUserEditsStore)
         hiddenChannelsStore = HiddenChannelsStore(appContext)
+        parentalControl = ParentalControl(appContext)
+        hiddenChannelsStore.parental = parentalControl
+        channelMatchingRepository = ChannelMatchingRepository(database.channelDao(), database.channelStreamDao(), channelUserEditsStore, database.favoritesDao(), database.watchHistoryDao(), hiddenChannelsStore)
         channelRepository = ChannelRepository(database.channelDao(), database.channelStreamDao(), hiddenChannelsStore, channelUserEditsStore)
         channelHealthChecker = ChannelHealthChecker(database.channelDao(), database.channelStreamDao(), hiddenChannelsStore)
         epgProgramRepository = EpgProgramRepository(database.epgProgramDao())
@@ -152,6 +158,8 @@ class SessionGraph @Inject constructor(
         val tmdbClient = RetrofitFactory.createOkHttpClient(authPreferences, TmdbInterceptor(), timeoutSeconds = timeoutSeconds)
         tmdbApi = RetrofitFactory.createTmdbApi(tmdbClient)
         tmdbRepository = TmdbRepositoryImpl(tmdbApi, database.metadataDao())
+        feedPreferences = com.platinum.ott.feed.FeedPreferences(appContext)
+        feedRepository = com.platinum.ott.feed.FeedRepository(RetrofitFactory.createFeedApi(tmdbClient), feedPreferences, appContext)
         syncRepository = SyncRepositoryImpl(
             appContext, api, database.favoritesDao(), database.watchHistoryDao(), database.syncTombstoneDao(),
             authPreferences, com.platinum.ott.sync.SyncReportStore(appContext)

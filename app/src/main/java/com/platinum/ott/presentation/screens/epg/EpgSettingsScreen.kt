@@ -41,6 +41,12 @@ fun EpgSettingsScreen(viewModel: EpgSettingsViewModel = hiltViewModel()) {
     val status by viewModel.status.collectAsStateWithLifecycle()
     val buttonRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) { buttonRequester.safeRequestFocus() }
+    var showUrlDialog by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    if (showUrlDialog) EpgCustomUrlDialog(
+        initial = viewModel.getCustomUrls(),
+        onSave = { viewModel.setCustomUrls(it); showUrlDialog = false; viewModel.refresh() },
+        onDismiss = { showUrlDialog = false }
+    )
 
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Column(
@@ -56,6 +62,10 @@ fun EpgSettingsScreen(viewModel: EpgSettingsViewModel = hiltViewModel()) {
                     enabled = !status.running,
                     modifier = Modifier.focusRequester(buttonRequester)
                 ) { Text(if (status.running) "Идёт загрузка…" else "Обновить сейчас") }
+                Button(
+                    scale = ButtonDefaults.scale(focusedScale = 1f),
+                    onClick = { showUrlDialog = true }
+                ) { Text("Свой адрес XMLTV") }
                 if (status.running) CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
             }
 

@@ -105,6 +105,7 @@ fun PhoneHomeScreen(navController: NavHostController, viewModel: HomeViewModel =
                                 }
                                 FilterChip(selected = selectedFilter == filter, onClick = onFilterClick, label = { Text(filter.label) })
                             }
+                            FilterChip(selected = false, onClick = { navController.navigate("feed") }, label = { Text("Лента") })
                         }
 
                         val filteredMovies = remember(state.movies, selectedFilter) {

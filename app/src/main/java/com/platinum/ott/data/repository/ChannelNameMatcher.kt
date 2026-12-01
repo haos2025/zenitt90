@@ -27,6 +27,11 @@ object ChannelNameMatcher {
         'і' to "i", 'ї' to "i", 'є' to "e", 'ґ' to "g", 'ў' to "u"
     )
 
+    // Регулярки созданы один раз: ключи считаются десятки тысяч раз (подбор логотипов по базе iptv-org).
+    private val cBeforeEi = Regex("c(?=[ei])")
+    private val repeatedChar = Regex("(.)\\1+")
+    private val nonWord = Regex("[^\\p{L}\\p{Nd}]+")
+
     /** Транслитерация + сведение похожих по звучанию букв. Пробелов и знаков в результате нет. */
     private fun phonetic(token: String): String {
         val sb = StringBuilder()
@@ -38,13 +43,13 @@ object ChannelNameMatcher {
         s = s.replace('y', 'i').replace('j', 'i').replace('w', 'v').replace('q', 'k')
         s = s.replace("x", "ks")
         // c перед e/i/y читается как «с», иначе как «к»
-        s = s.replace(Regex("c(?=[ei])"), "s").replace('c', 'k')
+        s = s.replace(cBeforeEi, "s").replace('c', 'k')
         // повторы: ss → s, ii → i
-        return s.replace(Regex("(.)\\1+"), "$1")
+        return s.replace(repeatedChar, "$1")
     }
 
     private fun tokens(name: String): List<String> =
-        name.lowercase().replace('ё', 'е').split(Regex("[^\\p{L}\\p{Nd}]+")).filter { it.isNotEmpty() }
+        name.lowercase().replace('ё', 'е').split(nonWord).filter { it.isNotEmpty() }
 
     /** Ключ для обычного поиска: все слова, без отбрасывания служебных. */
     fun fullKey(name: String): String = tokens(name).joinToString("") { phonetic(it) }

@@ -108,7 +108,7 @@ class MainActivity : ComponentActivity() {
             deepLinkDetailId != null -> "detail/$deepLinkDetailId"
             deepLinkSeriesId != null -> "series/$deepLinkSeriesId"
             !searchQuery.isNullOrBlank() -> "search?q=${java.net.URLEncoder.encode(searchQuery, "UTF-8")}"
-            else -> "home"
+            else -> if (com.platinum.ott.feed.FeedPreferences(this).startOnFeed) "feed" else "home"
         }
         setContent {
             // Раньше ZenithTheme брал только системную тему, пользовательский

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Menu
@@ -50,6 +51,7 @@ import com.platinum.ott.navigation.navigateToTab
 private data class MoreItem(val route: String, val label: String, val icon: ImageVector)
 
 private val MoreItems = listOf(
+    MoreItem("feed", "Лента", Icons.Default.Explore),
     MoreItem("series", "Сериалы", Icons.Default.Movie),
     MoreItem("epg_grid", "Телепрограмма", Icons.Default.CalendarMonth),
     MoreItem("history", "История", Icons.Default.History),

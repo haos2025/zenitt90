@@ -59,7 +59,9 @@ data class ChannelUiItem(
     val catchupDaysAvailable: Int,
     // PROMPT_EPG.md, подзадача 6 — ChannelEntity.sortOrder, тот же номер,
     // что и в списке "Каналы" (см. комментарий у поля в ChannelEntity.kt).
-    val channelNumber: Int
+    val channelNumber: Int,
+    // Метки качества вариантов канала («HD», «FHD», «4K»…), лучшие по умолчанию — первыми; для значка в списке.
+    val qualities: List<String> = emptyList()
 ) {
     val isVisible: Boolean get() = !isHidden && !categoryHidden
 }
@@ -75,7 +77,9 @@ class ChannelRepository(
     // isSubscribed у всех = 1 — «видимость» целиком определяется HiddenChannelsStore.
     private suspend fun visibleEntities() = channelDao.getSubscribed().filter { hiddenStore.isVisible(it.id, it.category) }
 
-    suspend fun getAll(): List<ChannelUiItem> = withContext(Dispatchers.IO) { toUiItems(channelDao.getAll()) }
+    suspend fun getAll(): List<ChannelUiItem> = withContext(Dispatchers.IO) {
+        toUiItems(channelDao.getAll().filterNot { hiddenStore.isParentalLocked(it.category) })
+    }
 
     // PROMPT_EPG.md, подзадача 4 (сетка программ) — только подписанные,
     // не весь каталог: сетка по определению показывает "мои каналы", как
@@ -114,7 +118,9 @@ class ChannelRepository(
                     else -> "unknown"
                 },
                 catchupDaysAvailable = streams.maxOfOrNull { it.catchupDays } ?: 0,
-                channelNumber = channel.sortOrder
+                channelNumber = channel.sortOrder,
+                qualities = streams.map { ChannelNameParts.parse(it.rawTitle.orEmpty()) }
+                    .sortedBy { it.qualityRank }.mapNotNull { it.qualityLabel }.distinct()
             )
         }
     }
@@ -147,7 +153,13 @@ class ChannelRepository(
     }
 
     suspend fun getById(channelId: String): ChannelUiItem? = withContext(Dispatchers.IO) {
-        channelDao.getById(channelId)?.let { toUiItems(listOf(it)).firstOrNull() }
+        channelDao.getById(channelId)?.takeUnless { hiddenStore.isParentalLocked(it.category) }
+            ?.let { toUiItems(listOf(it)).firstOrNull() }
+    }
+
+    /** Закрыт ли канал PIN-ом 18+ (для плеера: заблокированный канал не воспроизводится). */
+    suspend fun isParentalLocked(channelId: String): Boolean = withContext(Dispatchers.IO) {
+        channelDao.getById(channelId)?.let { hiddenStore.isParentalLocked(it.category) } == true
     }
 
     suspend fun getSubscribedCount(): Int = withContext(Dispatchers.IO) { visibleEntities().size }

@@ -46,7 +46,18 @@ class HiddenChannelsStore(context: Context) {
     fun categoryKey(category: String?): String = (category?.trim()?.ifBlank { null } ?: NO_CATEGORY).lowercase()
 
     fun isChannelHidden(channelId: String): Boolean = synchronized(lock) { channels[channelId]?.hidden == true }
-    fun isCategoryHidden(category: String?): Boolean = synchronized(lock) { categories[categoryKey(category)]?.hidden == true }
+    /** PIN на 18+ (см. [ParentalControl]): заблокированная категория считается скрытой везде. */
+    @Volatile var parental: ParentalControl? = null
+
+    fun isParentalLocked(category: String?): Boolean = parental?.isLockedAdult(category) == true
+
+    fun isCategoryHidden(category: String?): Boolean {
+        // При заданном PIN видимость взрослой категории определяет только замок (после ввода PIN она видна),
+        // а прежняя пометка «скрыта» (автоскрытие при импорте) не мешает.
+        val p = parental
+        if (p != null && p.hasPin() && ChannelCategorizer.isAdultCategory(category)) return !p.isUnlocked()
+        return synchronized(lock) { categories[categoryKey(category)]?.hidden == true }
+    }
 
     /** Виден ли канал: сам не скрыт и категория не скрыта. */
     fun isVisible(channelId: String, category: String?): Boolean = !isChannelHidden(channelId) && !isCategoryHidden(category)
@@ -57,10 +68,15 @@ class HiddenChannelsStore(context: Context) {
     }
 
     fun setCategoryHidden(category: String?, hidden: Boolean) = synchronized(lock) {
+        // Пока доступ к 18+ закрыт PIN-ом, показать взрослую категорию нельзя.
+        if (!hidden && isParentalLocked(category)) return@synchronized
         val display = category?.trim()?.ifBlank { null } ?: NO_CATEGORY
         categories[categoryKey(category)] = Entry(display, hidden, System.currentTimeMillis())
         save()
     }
+
+    /** Принимал ли пользователь решение по категории (скрыл или потом показал) — тогда автоскрытие её не трогает. */
+    fun hasCategoryDecision(category: String?): Boolean = synchronized(lock) { categories.containsKey(categoryKey(category)) }
 
     /** Названия скрытых категорий (для списка «Скрытые категории»). */
     fun hiddenCategoryNames(): List<String> = synchronized(lock) {

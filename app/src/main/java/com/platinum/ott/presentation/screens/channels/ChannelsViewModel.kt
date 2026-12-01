@@ -28,6 +28,8 @@ class ChannelsViewModel @Inject constructor(
         interfacePreferences.setCardStyle(com.platinum.ott.ui.theme.CardSection.CHANNELS, style)
 
     private val repository: ChannelRepository get() = sessionGraph.channelRepository
+    /** PIN на каналы 18+ (диалог в меню каналов). */
+    val parental get() = sessionGraph.parentalControl
     private val healthChecker: ChannelHealthChecker get() = sessionGraph.channelHealthChecker
 
     private val _uiState = MutableStateFlow<ChannelsUiState>(ChannelsUiState.Loading)
@@ -136,6 +138,38 @@ class ChannelsViewModel @Inject constructor(
         throw e
     } catch (e: Exception) {
         null
+    }
+
+    /** Короткая сводка «сейчас в эфире» для строки списка: название, доля прошедшего и время конца. */
+    data class NowShort(val title: String, val progress: Float, val endMs: Long)
+
+    suspend fun nowShort(channelId: String): NowShort? = try {
+        val now = System.currentTimeMillis()
+        sessionGraph.epgProgramRepository.getCurrentForChannel(channelId, now)?.let { p ->
+            val total = (p.endTimeMillis - p.startTimeMillis).coerceAtLeast(1L)
+            NowShort(p.title, ((now - p.startTimeMillis).toFloat() / total).coerceIn(0f, 1f), p.endTimeMillis)
+        }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
+    }
+
+    /** Строка расписания для правой панели. */
+    data class Slot(val startMs: Long, val endMs: Long, val title: String)
+
+    /** Ближайшие передачи после текущей (для списка «далее» в панели канала). */
+    suspend fun upcoming(channelId: String, limit: Int = 5): List<Slot> = try {
+        val now = System.currentTimeMillis()
+        sessionGraph.epgProgramRepository.getForChannelInRange(channelId, now, now + 12 * 3_600_000L)
+            .filter { it.startTimeMillis > now }
+            .sortedBy { it.startTimeMillis }
+            .take(limit)
+            .map { Slot(it.startTimeMillis, it.endTimeMillis, it.title) }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        emptyList()
     }
 
     /** Скрыть/показать канал. */

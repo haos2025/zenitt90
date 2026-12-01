@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MergeType
@@ -229,7 +230,8 @@ internal fun ChannelsMenuDialog(
     onToggleEdit: () -> Unit,
     onOpenSources: () -> Unit,
     onCardStyle: (com.platinum.ott.ui.theme.CardStyle) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onParental: () -> Unit = {}
 ) {
     TvModal(title = "Меню каналов", onDismiss = onDismiss, minCell = 320.dp) { first ->
         sectionTitle("Действия")
@@ -267,6 +269,14 @@ internal fun ChannelsMenuDialog(
                 onClick = { onOpenSources(); onDismiss() },
                 icon = Icons.Default.Source,
                 hint = "Плейлисты и панели"
+            )
+        }
+        item {
+            TvActionCell(
+                "Каналы 18+ (PIN)",
+                onClick = { onParental(); onDismiss() },
+                icon = Icons.Default.Lock,
+                hint = "Задать PIN, открыть или закрыть доступ"
             )
         }
         sectionTitle("Вид карточек каналов")

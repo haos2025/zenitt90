@@ -17,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Movie
@@ -102,6 +103,7 @@ private enum class SidebarItem(
     val icon: ImageVector,
 ) {
     HOME("home", "Главная", Icons.Default.Home),
+    FEED("feed", "Лента", Icons.Default.Explore),
     SEARCH("search", "Поиск", Icons.Default.Search),
     CHANNELS("channels", "Каналы", Icons.Default.Tv),
     EPG("epg_grid", "Телепрограмма", Icons.Default.CalendarMonth),

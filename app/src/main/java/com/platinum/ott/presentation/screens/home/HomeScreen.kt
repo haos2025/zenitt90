@@ -72,6 +72,8 @@ fun HomeScreen(navController: NavHostController, onMovieClick: (String) -> Unit,
                         modifier = if (selectedFilter == filter) Modifier.focusRequester(chipRequester) else Modifier
                     ) { Text(filter.label) }
                 }
+                // Лента подборок (как плагин SURS для Lampa) — отдельный экран.
+                FilterChip(false, onClick = { navController.navigate("feed") }) { Text("Лента") }
             }
             Spacer(Modifier.height(ZenithDimens.paddingM))
 

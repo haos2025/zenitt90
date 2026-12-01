@@ -971,7 +971,17 @@ class PlayerViewModel @Inject constructor(
                 // название и логотип берём из своей таблицы каналов. Раньше
                 // запись истории получала пустое название и без логотипа.
                 val movie = if (movieId.startsWith("ch_")) null else getMovie.execute(movieId).getOrNull()
+                // Канал 18+ при заданном PIN и закрытом доступе не воспроизводим (прямая ссылка из истории/избранного).
+                if (movieId.startsWith("ch_") && channelRepository.isParentalLocked(movieId)) {
+                    _uiState.value = PlayerUiState.Error("Канал закрыт PIN-кодом (18+). Откройте доступ в меню каналов.")
+                    return@launch
+                }
                 val liveChannel = if (movieId.startsWith("ch_")) channelRepository.getById(movieId) else null
+                // Запоминаем канал: список «Каналы» при следующем входе поставит фокус на него.
+                if (liveChannel != null) runCatching {
+                    getApplication<Application>().getSharedPreferences("tv_channels", android.content.Context.MODE_PRIVATE)
+                        .edit().putString("last_channel_id", movieId).apply()
+                }
                 currentTitle = liveChannel?.canonicalName ?: movie?.title ?: ""
                 currentYear = movie?.year ?: 0
                 currentPoster = liveChannel?.logo ?: movie?.poster
@@ -1202,6 +1212,20 @@ class PlayerViewModel @Inject constructor(
 
     fun playCatchup(startMs: Long, endMs: Long) {
         if (currentMovieId.startsWith("ch_")) loadMovie(currentMovieId, catchupStartMillis = startMs, catchupEndMillis = endMs)
+    }
+
+    /**
+     * «С начала передачи»: включает архив с момента старта текущей передачи.
+     * Возвращает текст причины, если не вышло (нет архива у канала / нет данных программы), иначе null.
+     */
+    suspend fun restartCurrentProgram(): String? {
+        if (!currentMovieId.startsWith("ch_")) return null
+        val channel = runCatching { channelRepository.getById(currentMovieId) }.getOrNull() ?: return "Канал не найден"
+        if (channel.catchupDaysAvailable <= 0) return "У этого канала нет архива"
+        val program = runCatching { epgProgramRepository.getCurrentForChannel(channel.id, System.currentTimeMillis()) }.getOrNull()
+            ?: return "Нет данных о текущей передаче"
+        playCatchup(program.startTimeMillis, program.endTimeMillis)
+        return null
     }
 
     fun playLive() { if (currentMovieId.startsWith("ch_")) loadMovie(currentMovieId) }

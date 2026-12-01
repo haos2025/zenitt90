@@ -49,7 +49,12 @@ class ChannelMatchingRepository(
     private val channelDao: ChannelDao,
     private val channelStreamDao: ChannelStreamDao,
     // Каналы с ручной сменой категории/номера обновление источника не перезаписывает (см. ChannelUserEditsStore).
-    private val userEdits: ChannelUserEditsStore? = null
+    private val userEdits: ChannelUserEditsStore? = null,
+    // Перенос избранного и истории при склейке дублей (старый id канала → id объединённого канала).
+    private val favoritesDao: com.platinum.ott.data.local.dao.FavoritesDao? = null,
+    private val watchHistoryDao: com.platinum.ott.data.local.dao.WatchHistoryDao? = null,
+    // Категории 18+ скрываются сами при первом появлении (пользователь может показать — тогда не трогаем).
+    private val hiddenStore: HiddenChannelsStore? = null
 ) {
     /** Проставить логотип из XMLTV, если у канала его нет. true — логотип записан. */
     suspend fun setLogoIfEmpty(channelId: String, rawLogo: String): Boolean {
@@ -92,7 +97,21 @@ class ChannelMatchingRepository(
     /** Подписок на каналы больше нет: все каналы показываются (см. ChannelDao.subscribeAll). */
     suspend fun subscribeAll() = withContext(Dispatchers.IO) { channelDao.subscribeAll() }
 
-    suspend fun matchAndStore(sourceId: String, candidates: List<RawChannelCandidate>): List<ChannelStreamEntity> {
+    /**
+     * Сохраняет каналы источника. Варианты ОДНОГО канала склеиваются в один канал с несколькими
+     * потоками: «Россия 1», «Россия 1 HD», «Россия 1 FHD», «Россия 1 HD orig» → канал «Россия 1»
+     * (качество — по названию потока, переключение при сбое — готовым механизмом плеера).
+     * Региональные версии («+0 (Элиста)») и сдвиги («+2») — отдельные каналы. Если есть tvg-id —
+     * склейка по нему (как раньше). [mergeDuplicates] = false возвращает прежнее поведение «одно имя — один канал».
+     *
+     * Уже существующие каналы сохраняют свой id (избранное, скрытие, ручные правки не теряются);
+     * если раньше дубли были отдельными каналами, их избранное/история переносятся на объединённый.
+     */
+    suspend fun matchAndStore(
+        sourceId: String,
+        candidates: List<RawChannelCandidate>,
+        mergeDuplicates: Boolean = true
+    ): List<ChannelStreamEntity> {
         if (candidates.isEmpty()) return emptyList()
         return withContext(Dispatchers.IO) {
             // Health-check данные (lastCheckedAt/lastCheckStatus) и ручной
@@ -100,99 +119,173 @@ class ChannelMatchingRepository(
             // иначе каждый refresh() обнулял бы результат health-check
             // (следующая подзадача этой темы) обратно в "unknown".
             val previousStreams = channelStreamDao.getBySourceId(sourceId).associateBy { it.id }
+            val infos = candidates.map { ChannelNameParts.parse(it.name) }
 
-            val newStreams = candidates.map { candidate ->
-                val channelId = resolveChannelId(sourceId, candidate)
-                val streamId = "cs_${sourceId}_$channelId"
-                val previous = previousStreams[streamId]
-                ChannelStreamEntity(
-                    id = streamId,
-                    channelId = channelId,
-                    sourceId = sourceId,
-                    streamUrl = candidate.streamUrl,
-                    rawTitle = candidate.name,
-                    userAgent = candidate.userAgent,
-                    referrer = candidate.referrer,
-                    lastCheckedAt = previous?.lastCheckedAt,
-                    lastCheckStatus = previous?.lastCheckStatus ?: "unknown",
-                    consecutiveFailures = previous?.consecutiveFailures ?: 0,
-                    priority = previous?.priority ?: 0,
-                    // Не falls back на previous, в отличие от health-check-полей
-                    // выше: candidate — это ВСЕГДА свежий ответ панели ЭТОГО
-                    // refresh(), а не что-то, что можно потерять между
-                    // обновлениями (в отличие от lastCheckStatus, который
-                    // пишет отдельный ChannelHealthCheckWorker, а не refresh()).
-                    externalStreamId = candidate.externalStreamId,
-                    catchupDays = candidate.catchupDays,
-                    catchupTemplate = candidate.catchupTemplate
-                )
+            // Написание категорий провайдера («кино», «спорт») — чтобы автокатегории не дублировали их регистром.
+            val knownCategories = HashMap<String, String>()
+            for (c in candidates) c.category?.trim()?.takeIf { it.isNotEmpty() }?.let { knownCategories.putIfAbsent(it.lowercase(), it) }
+
+            // Группы вариантов одного канала (порядок — как в плейлисте).
+            val groups = LinkedHashMap<String, MutableList<Int>>()
+            candidates.forEachIndexed { i, c ->
+                val key = when {
+                    c.tvgId != null -> "t:${c.tvgId}"
+                    mergeDuplicates -> "n:${infos[i].mergeKey}"
+                    else -> "s:${slug(c.name)}"
+                }
+                groups.getOrPut(key) { ArrayList() }.add(i)
             }
 
+            val existingById = channelDao.getAll().associateBy { it.id }
+            var maxOrder = channelDao.getMaxSortOrder() ?: 0
+            val channelsOut = ArrayList<ChannelEntity>(groups.size)
+            val newStreams = ArrayList<ChannelStreamEntity>(candidates.size)
+            val remap = LinkedHashMap<String, String>()
+            val usedChannelIds = HashSet<String>()
+
+            for ((key, indices) in groups) {
+                // Лучший по умолчанию вариант — первым (HD, затем FHD, …; при равенстве — как в плейлисте).
+                val members = indices.sortedBy { infos[it].qualityRank }
+                val lead = members.first()
+                val leadInfo = infos[lead]
+                val leadCandidate = candidates[lead]
+
+                var channelId: String
+                if (key.startsWith("t:")) {
+                    channelId = "ch_tvg_${leadCandidate.tvgId}"
+                } else {
+                    val legacyIds = indices.map { "ch_unmatched_${sourceId}_${slug(candidates[it].name)}" }
+                    val computed = if (key.startsWith("n:")) "ch_unmatched_${sourceId}_${slug(leadInfo.baseName.replace("+", " plus "))}"
+                        else legacyIds.first()
+                    channelId = (legacyIds + computed).firstOrNull { it in existingById && it !in usedChannelIds } ?: computed
+                    // Остальные прежние «каналы-дубли» этого же канала сливаем в основной.
+                    for (old in legacyIds) if (old != channelId && old in existingById) remap[old] = channelId
+                }
+                // Страховка: два разных ключа не должны дать один id (разные написания → один slug).
+                if (!usedChannelIds.add(channelId)) {
+                    channelId = channelId + "_" + Integer.toHexString(key.hashCode())
+                    usedChannelIds.add(channelId)
+                }
+
+                val categories = members.map { candidates[it].category }
+                val computedCategory = ChannelCategorizer.categoryFor(categories, leadInfo, knownCategories)
+                val logo = members.firstNotNullOfOrNull { cleanChannelLogo(candidates[it].logo) }
+                val number = members.firstNotNullOfOrNull { candidates[it].channelNumber }
+                val displayName = leadInfo.baseName
+
+                val existing = existingById[channelId]
+                if (existing == null) {
+                    maxOrder += 1
+                    channelsOut.add(
+                        ChannelEntity(
+                            id = channelId,
+                            canonicalName = displayName,
+                            tvgId = leadCandidate.tvgId,
+                            logo = logo,
+                            category = computedCategory ?: leadCandidate.category,
+                            isSubscribed = true,
+                            // PROMPT_EPG.md, подзадача 6 — явный tvg-chno/num, если источник его дал; иначе
+                            // следующий свободный номер. Присваивается ОДИН РАЗ при первом появлении канала.
+                            sortOrder = number ?: maxOrder
+                        )
+                    )
+                } else {
+                    // Имя обновляем, только если его не меняли вручную: оно совпадает с названием одного из вариантов.
+                    val untouched = members.any { candidates[it].name == existing.canonicalName } || existing.canonicalName == displayName
+                    channelsOut.add(
+                        existing.copy(
+                            canonicalName = if (untouched) displayName else existing.canonicalName,
+                            logo = logo ?: cleanChannelLogo(existing.logo),
+                            category = if (userEdits?.isCategoryLocked(channelId) == true) existing.category
+                                else computedCategory ?: leadCandidate.category ?: existing.category,
+                            // Источник авторитетен для ЯВНОГО номера; молчание не откатывает уже присвоенный.
+                            sortOrder = if (userEdits?.isOrderLocked(channelId) == true) existing.sortOrder
+                                else number ?: existing.sortOrder
+                        )
+                    )
+                }
+
+                // Потоки: первый (лучший) — с прежним id «cs_<источник>_<канал>», остальные — с суффиксом.
+                val seenUrls = HashSet<String>()
+                val usedStreamIds = HashSet<String>()
+                for (idx in members) {
+                    val c = candidates[idx]
+                    if (!seenUrls.add(c.streamUrl)) continue
+                    var streamId = if (usedStreamIds.isEmpty()) "cs_${sourceId}_$channelId" else "cs_${sourceId}_${channelId}_${slug(c.name)}"
+                    var n = 2
+                    while (!usedStreamIds.add(streamId)) { streamId = "cs_${sourceId}_${channelId}_${slug(c.name)}_${n++}" }
+                    val previous = previousStreams[streamId]
+                    newStreams.add(
+                        ChannelStreamEntity(
+                            id = streamId,
+                            channelId = channelId,
+                            sourceId = sourceId,
+                            streamUrl = c.streamUrl,
+                            rawTitle = c.name,
+                            userAgent = c.userAgent,
+                            referrer = c.referrer,
+                            lastCheckedAt = previous?.lastCheckedAt,
+                            lastCheckStatus = previous?.lastCheckStatus ?: "unknown",
+                            consecutiveFailures = previous?.consecutiveFailures ?: 0,
+                            priority = previous?.priority ?: 0,
+                            // Не falls back на previous, в отличие от health-check-полей выше: candidate — это
+                            // ВСЕГДА свежий ответ панели ЭТОГО refresh().
+                            externalStreamId = c.externalStreamId,
+                            catchupDays = c.catchupDays,
+                            catchupTemplate = c.catchupTemplate
+                        )
+                    )
+                }
+            }
+
+            hiddenStore?.let { store ->
+                val adultMarkers = listOf("взросл", "adult", "xxx", "18+", "эрот", "erotic")
+                channelsOut.mapNotNull { it.category }.distinct()
+                    .filter { cat -> adultMarkers.any { cat.lowercase().contains(it) } }
+                    .forEach { cat -> if (!store.hasCategoryDecision(cat)) store.setCategoryHidden(cat, true) }
+            }
+
+            // Пачками, одной транзакцией на пачку: тысячи каналов по одному — минуты на слабой приставке.
+            channelsOut.chunked(400).forEach { channelDao.upsertAll(it) }
             channelStreamDao.deleteBySourceId(sourceId)
-            channelStreamDao.upsertAll(newStreams)
+            newStreams.chunked(400).forEach { channelStreamDao.upsertAll(it) }
+
+            // Прежний канал мог оказаться основным у другой группы — такой не трогаем.
+            remap.keys.removeAll(usedChannelIds)
+            if (remap.isNotEmpty()) migrateMergedChannels(remap)
             newStreams
         }
     }
 
-    /**
-     * Возвращает id канонического Channel для этого сырого кандидата,
-     * создавая его при первом появлении. Схема id намеренно детерминирована
-     * (не UUID), чтобы повторный refresh() того же источника переиспользовал
-     * ТУ ЖЕ запись, а не плодил дубли при каждом обновлении:
-     *
-     * - есть tvg-id → id стабилен ГЛОБАЛЬНО ("ch_tvg_<tvgId>"), это и есть
-     *   механизм сопоставления между разными источниками — второй источник
-     *   с тем же tvg-id попадёт на тот же Channel автоматически.
-     * - нет tvg-id → id стабилен только В РАМКАХ этого источника
-     *   ("ch_unmatched_<sourceId>_<slug>") — сознательно не пытаемся угадать
-     *   совпадение с каналом другого источника по названию, это должен
-     *   подтвердить пользователь через UI слияния (следующая подзадача).
-     */
-    private suspend fun resolveChannelId(sourceId: String, candidate: RawChannelCandidate): String {
-        val channelId = if (candidate.tvgId != null) {
-            "ch_tvg_${candidate.tvgId}"
-        } else {
-            "ch_unmatched_${sourceId}_${slug(candidate.name)}"
+    /** Избранное и история прежних каналов-дублей переезжают на объединённый канал; пустые дубли удаляются. */
+    private suspend fun migrateMergedChannels(remap: Map<String, String>) {
+        val favorites = favoritesDao
+        val history = watchHistoryDao
+        for ((old, target) in remap) {
+            try {
+                if (favorites != null) {
+                    val fav = favorites.getFavoriteByContentId(old)
+                    if (fav != null) {
+                        if (favorites.getFavoriteByContentId(target) == null) {
+                            favorites.insertFavorite(fav.copy(id = 0, contentId = target, updatedAt = System.currentTimeMillis()))
+                        }
+                        favorites.deleteByContentId(old)
+                    }
+                }
+                if (history != null) {
+                    val h = history.getByContentId(old)
+                    if (h != null) {
+                        if (history.getByContentId(target) == null) history.upsert(h.copy(contentId = target))
+                        history.deleteByContentId(old)
+                    }
+                }
+                if (channelStreamDao.getByChannelId(old).isEmpty()) channelDao.deleteById(old)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Перенос — забота о данных пользователя, но не повод ронять импорт каналов.
+            }
         }
-
-        val existing = channelDao.getById(channelId)
-        if (existing == null) {
-            channelDao.upsert(
-                ChannelEntity(
-                    id = channelId,
-                    canonicalName = candidate.name,
-                    tvgId = candidate.tvgId,
-                    logo = cleanChannelLogo(candidate.logo),
-                    category = candidate.category,
-                    isSubscribed = true,
-                    // PROMPT_EPG.md, подзадача 6 — явный tvg-chno/num, если
-                    // источник его дал; иначе следующий свободный номер, а
-                    // не 0 (0 у всех несопоставленных каналов сразу сделал
-                    // бы номер бесполезным для заппинга — все "0" неотличимы
-                    // друг от друга). Присваивается ОДИН РАЗ при первом
-                    // появлении канала, дальше не пересчитывается (см. ветку
-                    // ниже) — тот же принцип стабильности, что и у самого id.
-                    sortOrder = candidate.channelNumber ?: ((channelDao.getMaxSortOrder() ?: 0) + 1)
-                )
-            )
-        } else {
-            channelDao.upsert(
-                existing.copy(
-                    logo = cleanChannelLogo(candidate.logo) ?: cleanChannelLogo(existing.logo),
-                    category = if (userEdits?.isCategoryLocked(channelId) == true) existing.category
-                        else candidate.category ?: existing.category,
-                    // Обновляем, только если источник явно прислал номер И
-                    // он отличается — источник авторитетен для ЯВНОГО
-                    // номера (провайдер мог перенумеровать канал), но
-                    // молчание источника (candidate.channelNumber == null)
-                    // никогда не должно откатывать уже присвоенный
-                    // авто-номер обратно в неопределённость.
-                    sortOrder = if (userEdits?.isOrderLocked(channelId) == true) existing.sortOrder
-                        else candidate.channelNumber ?: existing.sortOrder
-                )
-            )
-        }
-        return channelId
     }
 
     private fun slug(name: String): String =

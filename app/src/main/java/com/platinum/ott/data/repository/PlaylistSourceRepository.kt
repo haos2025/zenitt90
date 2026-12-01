@@ -493,7 +493,7 @@ class PlaylistSourceRepository(
         // PROMPT_EPG.md, подзадача 2: url-tvg из шапки; null пишется явно (см. историю в git).
         val epgUrl = M3uPlaylistParser.parseEpgUrl(body)
         sourceDao.updateEpgUrl(sourceId, epgUrl)
-        val ownEpgUrls = M3uPlaylistParser.parseEpgUrls(epgUrl)
+        val ownEpgUrls = (M3uPlaylistParser.parseEpgUrls(epgUrl) + customEpgUrlList()).distinct()
 
         val kinds = EntryClassifier.classifyAll(parsed, source.contentKind, EntryClassifier.parseOverrides(source.groupOverrides))
         val channelEntries = ArrayList<ParsedEntry>()
@@ -785,6 +785,11 @@ class PlaylistSourceRepository(
 
     private val epgPrefs by lazy { appContext.getSharedPreferences("epg_state", Context.MODE_PRIVATE) }
 
+    /** Собственные адреса XMLTV пользователя (через пробел/запятую) — для плейлистов без url-tvg и как дополнение. */
+    fun getCustomEpgUrls(): String = epgPrefs.getString("custom_epg_urls", "").orEmpty()
+    fun setCustomEpgUrls(value: String) { epgPrefs.edit().putString("custom_epg_urls", value.trim()).apply() }
+    private fun customEpgUrlList(): List<String> = M3uPlaylistParser.parseEpgUrls(getCustomEpgUrls())
+
     // ---------- Ручное/фоновое обновление программы с видимым ходом (экран «Телепрограмма (EPG)») ----------
 
     private val _epgStatus by lazy {
@@ -889,6 +894,9 @@ class PlaylistSourceRepository(
                     }
                 }
             }
+        }
+        for (u in customEpgUrlList()) {
+            if (tried.add(u) && refreshEpgFromXmltv(u, report, handled)) anyOk = true
         }
         val total = runCatching { channelMatchingRepository.allChannels().size }.getOrDefault(Int.MAX_VALUE)
         if (handled.size < total) {

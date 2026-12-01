@@ -34,6 +34,9 @@ object RetrofitFactory {
     fun createApi(client: OkHttpClient): ZenithApiService =
         Retrofit.Builder().baseUrl(ZENITH_BASE_URL).client(client)
             .addConverterFactory(GsonConverterFactory.create()).build().create(ZenithApiService::class.java)
+    fun createFeedApi(client: OkHttpClient): com.platinum.ott.feed.FeedApi =
+        Retrofit.Builder().baseUrl("https://api.themoviedb.org/3/").client(client)
+            .addConverterFactory(GsonConverterFactory.create()).build().create(com.platinum.ott.feed.FeedApi::class.java)
     fun createTmdbApi(client: OkHttpClient): TmdbApiService =
         Retrofit.Builder().baseUrl("https://api.themoviedb.org/3/").client(client)
             .addConverterFactory(GsonConverterFactory.create()).build().create(TmdbApiService::class.java)

@@ -51,6 +51,8 @@ import com.platinum.ott.presentation.phone.screens.PhoneCacheManagementScreen
 import com.platinum.ott.presentation.phone.screens.PhoneSourcesScreen
 import com.platinum.ott.presentation.phone.screens.PhoneAddSourceScreen
 import com.platinum.ott.presentation.phone.screens.PhonePersonDetailScreen
+import com.platinum.ott.presentation.screens.feed.FeedScreen
+import com.platinum.ott.presentation.screens.feed.FeedCategoryScreen
 
 @Composable
 fun ZenithNavHost(startDestination: String, isTV: Boolean, modifier: Modifier = Modifier, navController: NavHostController = rememberNavController()) {
@@ -146,6 +148,22 @@ fun ZenithNavHost(startDestination: String, isTV: Boolean, modifier: Modifier = 
         // отдельный переход с Home не переехал в сайдбар — эту роль теперь
         // играет вкладка-фильтр внутри ленты (см. HomeScreen.kt).
         composable("home") { if (isTV) HomeScreen(navController = navController, onMovieClick = { navController.navigate("detail/$it") }) else PhoneHomeScreen(navController) }
+        // Лента подборок на TMDB (как плагин SURS для Lampa): ряды, плитки стримингов/жанров/студий.
+        composable("feed") {
+            if (isTV) TvWithSidebar(navController) { FeedScreen(navController, isTv = true) }
+            else PhoneWithBottomBar(navController) { FeedScreen(navController, isTv = false) }
+        }
+        composable(
+            "feed_category?title={title}&types={types}&filter={filter}&votes={votes}",
+            arguments = listOf(
+                navArgument("title") { type = NavType.StringType; defaultValue = "" },
+                navArgument("types") { type = NavType.StringType; defaultValue = "movie,tv" },
+                navArgument("filter") { type = NavType.StringType; defaultValue = "" },
+                navArgument("votes") { type = NavType.IntType; defaultValue = 0 }
+            )
+        ) {
+            TvMenu(isTV, navController) { FeedCategoryScreen(navController, isTv = isTV) }
+        }
         composable("detail/{movieId}", arguments = listOf(navArgument("movieId") { type = NavType.StringType })) { entry ->
             val id = entry.arguments?.getString("movieId") ?: return@composable
             // Живой канал ("ch_") не имеет карточки фильма (бэкенд отвечает 404) —

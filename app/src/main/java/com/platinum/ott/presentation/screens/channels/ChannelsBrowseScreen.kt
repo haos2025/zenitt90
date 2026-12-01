@@ -30,6 +30,25 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Sensors
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Article
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.ChildCare
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.SportsSoccer
+import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material.icons.filled.Stars
+import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import com.platinum.ott.presentation.components.TvPillButton
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
@@ -71,11 +90,45 @@ import java.util.Locale
 
 private const val ALL_CATEGORY = "__all__"
 private const val FAV_CATEGORY = "__fav__"
+private const val RECENT_CATEGORY = "__recent__"
+private const val KEY_RECENT = "recent_ids"
+private const val RECENT_LIMIT = 20
 private const val PREFS = "tv_channels"
 private const val KEY_FAVS = "favorite_ids"
 private const val KEY_CATEGORY = "last_category"
 private const val KEY_LAYOUT = "layout_mode"
+// Последний открытый в плеере канал (пишет PlayerViewModel) — при входе в список фокус ставится на него.
+private const val KEY_LAST = "last_channel_id"
 private val NO_CATEGORY = HiddenChannelsStore.NO_CATEGORY
+
+/** Номер канала как на экране «001»: до трёх знаков с нулями, длиннее — как есть. */
+private fun fmtNum(n: Int): String = if (n in 0..999) n.toString().padStart(3, '0') else n.toString()
+
+private fun ruMinutes(n: Long): String {
+    val m100 = n % 100; val m10 = n % 10
+    val word = when { m100 in 11..14 -> "минут"; m10 == 1L -> "минуту"; m10 in 2..4 -> "минуты"; else -> "минут" }
+    return "$n $word"
+}
+
+private fun leftMinutes(endMs: Long): Long = ((endMs - System.currentTimeMillis()) / 60_000L).coerceAtLeast(0L)
+
+/** Значок категории по названию (как в списке слева у эталона: федеральные, новости, музыка, детские…). */
+private fun categoryIcon(name: String): ImageVector {
+    val n = name.lowercase()
+    return when {
+        "федерал" in n -> Icons.Default.Sensors
+        "развлек" in n -> Icons.Default.Stars
+        "регион" in n || "местн" in n -> Icons.Default.LocationOn
+        "новост" in n -> Icons.Default.Article
+        "познав" in n || "документ" in n || "образов" in n -> Icons.Default.MenuBook
+        "музык" in n -> Icons.Default.MusicNote
+        "детск" in n || "мульт" in n -> Icons.Default.ChildCare
+        "кино" in n || "сериал" in n || "фильм" in n -> Icons.Default.Movie
+        "спорт" in n -> Icons.Default.SportsSoccer
+        "магазин" in n || "шоппинг" in n -> Icons.Default.ShoppingCart
+        else -> Icons.Default.Tv
+    }
+}
 
 private fun categoryOf(ch: ChannelUiItem): String = ch.category?.trim()?.ifBlank { null } ?: NO_CATEGORY
 
@@ -140,6 +193,7 @@ fun ChannelsBrowseScreen(
 
     // Окна: показ меню и редакторов. Канал в редакторе хранится по id, чтобы после перемещения показывать свежие данные.
     var menuOpen by remember { mutableStateOf(false) }
+    var parentalOpen by remember { mutableStateOf(false) }
     var editorId by remember { mutableStateOf<String?>(null) }
     var categoryEditor by remember { mutableStateOf<String?>(null) }
     var renameTarget by remember { mutableStateOf<ChannelUiItem?>(null) }
@@ -153,11 +207,20 @@ fun ChannelsBrowseScreen(
     // «Назад» в режиме «Править» сначала выходит из режима.
     BackHandler(enabled = editMode) { onEditModeChange(false) }
     var searchQuery by remember { mutableStateOf("") }
+    // «Недавние»: последние открытые каналы (новые — первыми); последний просмотренный помечается значком эфира.
+    var recents by remember { mutableStateOf(prefs.getString(KEY_RECENT, "").orEmpty().split(',').filter { it.isNotBlank() }) }
+    val lastPlayedId = remember { prefs.getString(KEY_LAST, null) }
+    fun pushRecent(id: String) {
+        recents = (listOf(id) + recents.filter { it != id }).take(RECENT_LIMIT)
+        prefs.edit().putString(KEY_RECENT, recents.joinToString(",")).apply()
+    }
     // Выбранная категория запоминается (в том числе «Избранные») — после просмотра канала экран возвращается в неё.
     var selectedCategoryRaw by remember { mutableStateOf(prefs.getString(KEY_CATEGORY, ALL_CATEGORY) ?: ALL_CATEGORY) }
     LaunchedEffect(selectedCategoryRaw) { prefs.edit().putString(KEY_CATEGORY, selectedCategoryRaw).apply() }
     val firstRowRequester = remember { FocusRequester() }
     var initialFocusDone by remember { mutableStateOf(false) }
+    // Плитка, на которую встаёт начальный фокус: последний просмотренный канал или первая.
+    var startIndex by remember { mutableIntStateOf(-1) }
     var focusedId by remember { mutableStateOf<String?>(null) }
     // Фокус сейчас на категории (в панели сведений — сводка по ней) или на канале (передача сейчас/далее).
     var focusOnCategory by remember { mutableStateOf(false) }
@@ -177,20 +240,27 @@ fun ChannelsBrowseScreen(
     val selectedCategory = when {
         selectedCategoryRaw == ALL_CATEGORY -> ALL_CATEGORY
         selectedCategoryRaw == FAV_CATEGORY -> FAV_CATEGORY
+        selectedCategoryRaw == RECENT_CATEGORY -> RECENT_CATEGORY
         categoryCounts.any { it.first == selectedCategoryRaw } -> selectedCategoryRaw
         else -> ALL_CATEGORY
     }
-    val visibleChannels = remember(subscribedChannels, selectedCategory, searchQuery, favorites) {
+    val visibleChannels = remember(subscribedChannels, selectedCategory, searchQuery, favorites, recents) {
+        val q = searchQuery.trim()
         subscribedChannels
             .filter {
                 when (selectedCategory) {
                     ALL_CATEGORY -> true
                     FAV_CATEGORY -> it.id in favorites
+                    RECENT_CATEGORY -> it.id in recents
                     else -> categoryOf(it) == selectedCategory
                 }
             }
-            // Поиск понимает транслитерацию: «sts» находит «СТС», «матч» — «Match TV».
-            .filter { ChannelNameMatcher.matchesQuery(it.canonicalName, searchQuery) }
+            // Поиск по названию (понимает транслитерацию: «sts» находит «СТС», «матч» — «Match TV») или по номеру канала.
+            .filter {
+                ChannelNameMatcher.matchesQuery(it.canonicalName, searchQuery) ||
+                    (q.isNotEmpty() && q.all { c -> c.isDigit() } && it.channelNumber.toString().startsWith(q.trimStart('0').ifEmpty { "0" }))
+            }
+            .let { list -> if (selectedCategory == RECENT_CATEGORY) list.sortedBy { recents.indexOf(it.id) } else list }
     }
 
     // Вернуть панель категорий и поставить фокус на выбранную категорию.
@@ -204,7 +274,7 @@ fun ChannelsBrowseScreen(
     fun collapseCategories() {
         if (visibleChannels.isNotEmpty()) { firstRowRequester.safeRequestFocus(); categoriesVisible = false }
     }
-    val categoryTitle = when (selectedCategory) { ALL_CATEGORY -> "Все каналы"; FAV_CATEGORY -> "★ Избранные"; else -> selectedCategory }
+    val categoryTitle = when (selectedCategory) { ALL_CATEGORY -> "Все каналы"; FAV_CATEGORY -> "Избранное"; RECENT_CATEGORY -> "Недавние"; else -> selectedCategory }
     // Колонок в сетке каналов (та же формула, что у GridCells.Adaptive) — для шага «вверх/вниз» в режиме захвата.
     val chStyleNow = appearance.styleOf(CardSection.CHANNELS, true)
     val density = LocalDensity.current
@@ -212,7 +282,7 @@ fun ChannelsBrowseScreen(
         val minCellDp = when (chStyleNow) { CardStyle.WIDE -> 280.dp; CardStyle.LIST -> 340.dp; else -> 150.dp } * appearance.sizeMultiplier
         val minPx = with(density) { minCellDp.toPx() }
         val spPx = with(density) { ZenithDimens.paddingS.toPx() }
-        maxOf(1, ((gridWidthPx + spPx) / (minPx + spPx)).toInt())
+        if (chStyleNow == CardStyle.LIST) 1 else maxOf(1, ((gridWidthPx + spPx) / (minPx + spPx)).toInt())
     }
     fun grabMove(delta: Int) {
         val id = grabbedId ?: return
@@ -248,6 +318,13 @@ fun ChannelsBrowseScreen(
     val hasVisible = visibleChannels.isNotEmpty()
     LaunchedEffect(hasVisible) {
         if (hasVisible && !initialFocusDone) {
+            val lastId = prefs.getString(KEY_LAST, null)
+            val lastIdx = if (lastId != null) visibleChannels.indexOfFirst { it.id == lastId } else -1
+            if (lastIdx > 0) {
+                startIndex = lastIdx
+                try { gridState.scrollToItem(lastIdx) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { }
+                withFrameNanos { }
+            }
             withFrameNanos { }
             firstRowRequester.safeRequestFocus()
             initialFocusDone = true
@@ -275,13 +352,20 @@ fun ChannelsBrowseScreen(
             }
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Каналы", style = MaterialTheme.typography.titleLarge, color = ZenithOnSurface)
+            Text(categoryTitle, style = MaterialTheme.typography.titleLarge, color = ZenithOnSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (editMode) {
                 Spacer(Modifier.width(ZenithDimens.paddingSM))
                 Text("Правка · «Назад» — выйти", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
             }
             Spacer(Modifier.weight(1f))
-            ChannelSearchField(query = searchQuery, onChange = { searchQuery = it }, modifier = Modifier.width(200.dp))
+            ChannelSearchField(query = searchQuery, onChange = { searchQuery = it }, modifier = Modifier.width(240.dp), hint = "Канал или номер")
+            Spacer(Modifier.width(ZenithDimens.paddingS))
+            // Быстрый переход «Избранное» ⇄ «Все каналы».
+            TvPillButton(
+                if (selectedCategory == FAV_CATEGORY) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                { selectedCategoryRaw = if (selectedCategory == FAV_CATEGORY) ALL_CATEGORY else FAV_CATEGORY },
+                contentDescription = "Избранное"
+            )
             Spacer(Modifier.width(ZenithDimens.paddingS))
             OutlinedButton(scale = OutlinedButtonDefaults.scale(focusedScale = 1f), onClick = { menuOpen = true }) {
                 Icon(Icons.Default.Menu, contentDescription = null, modifier = Modifier.size(20.dp))
@@ -306,8 +390,8 @@ fun ChannelsBrowseScreen(
         } else {
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                 // Ширина панелей — доля экрана в разумных пределах.
-                val categoriesWidth = (maxWidth * 0.24f).coerceIn(170.dp, 240.dp)
-                val detailsWidth = (maxWidth * 0.30f).coerceIn(200.dp, 300.dp)
+                val categoriesWidth = (maxWidth * 0.25f).coerceIn(190.dp, 270.dp)
+                val detailsWidth = (maxWidth * 0.36f).coerceIn(260.dp, 440.dp)
 
                 Row(Modifier.fillMaxSize()) {
                     // 1. Категории: выбираются фокусом; OK/«Вправо» — спрятать панель и перейти к каналам.
@@ -318,25 +402,31 @@ fun ChannelsBrowseScreen(
                     ) {
                         Box(Modifier.width(categoriesWidth + ZenithDimens.paddingL).fillMaxHeight().padding(end = ZenithDimens.paddingL)) {
                             LazyVerticalGrid(
-                                columns = GridCells.Adaptive(170.dp),
+                                columns = GridCells.Fixed(1),
                                 modifier = Modifier.fillMaxHeight(),
                                 verticalArrangement = Arrangement.spacedBy(ZenithDimens.paddingXS),
                                 horizontalArrangement = Arrangement.spacedBy(ZenithDimens.paddingXS)
                             ) {
                                 item(key = "all") {
-                                    CategoryRow("Все каналы", subscribedChannels.size, selectedCategory == ALL_CATEGORY,
+                                    CategoryRow("Все каналы", subscribedChannels.size, selectedCategory == ALL_CATEGORY, icon = Icons.Default.Apps,
                                         requester = if (selectedCategory == ALL_CATEGORY) selectedCatRequester else null,
                                         onPick = { selectedCategoryRaw = ALL_CATEGORY; focusOnCategory = true; if (it) collapseCategories() })
                                 }
                                 item(key = "fav") {
-                                    CategoryRow("★ Избранные", favorites.count { id -> subscribedChannels.any { it.id == id } }, selectedCategory == FAV_CATEGORY,
+                                    CategoryRow("Избранное", favorites.count { id -> subscribedChannels.any { it.id == id } }, selectedCategory == FAV_CATEGORY, icon = Icons.Default.Star,
                                         requester = if (selectedCategory == FAV_CATEGORY) selectedCatRequester else null,
                                         onPick = { selectedCategoryRaw = FAV_CATEGORY; focusOnCategory = true; if (it) collapseCategories() })
+                                }
+                                item(key = "recent") {
+                                    CategoryRow("Недавние", recents.count { id -> subscribedChannels.any { it.id == id } }, selectedCategory == RECENT_CATEGORY, icon = Icons.Default.History,
+                                        requester = if (selectedCategory == RECENT_CATEGORY) selectedCatRequester else null,
+                                        onPick = { selectedCategoryRaw = RECENT_CATEGORY; focusOnCategory = true; if (it) collapseCategories() })
                                 }
                                 gridItems(categoryCounts, key = { "c_" + it.first }) { (category, count, hidden) ->
                                     // Долгое OK — редактор категории; в «Править» его открывает и обычное OK.
                                     CategoryRow(
                                         title = category, count = count, selected = selectedCategory == category,
+                                        icon = categoryIcon(category),
                                         hiddenMark = editMode && hidden,
                                         requester = if (selectedCategory == category) selectedCatRequester else null,
                                         onClick = if (editMode) { { categoryEditor = category } } else null,
@@ -347,16 +437,33 @@ fun ChannelsBrowseScreen(
                             }
                         }
                     }
+                    // Свёрнутая панель категорий: узкая колонка значков, выбранная подсвечена; «Влево» у края — развернуть.
+                    if (!categoriesVisible) {
+                        val railItems = buildList {
+                            add(Triple(ALL_CATEGORY, Icons.Default.Apps, "Все каналы"))
+                            add(Triple(FAV_CATEGORY, Icons.Default.Star, "Избранное"))
+                            add(Triple(RECENT_CATEGORY, Icons.Default.History, "Недавние"))
+                            categoryCounts.forEach { add(Triple(it.first, categoryIcon(it.first), it.first)) }
+                        }
+                        Column(
+                            Modifier.width(56.dp).fillMaxHeight().padding(end = ZenithDimens.paddingS).verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            railItems.forEach { (key, icon, label) ->
+                                val sel = key == selectedCategory
+                                Box(
+                                    Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))
+                                        .background(if (sel) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f) else Color.Transparent),
+                                    Alignment.Center
+                                ) {
+                                    Icon(icon, contentDescription = label, tint = if (sel) MaterialTheme.colorScheme.primary else ZenithOnSurface.copy(alpha = 0.6f), modifier = Modifier.size(24.dp))
+                                }
+                            }
+                        }
+                    }
                     // 2. Каналы.
                     Column(Modifier.weight(1f).fillMaxHeight()) {
-                        if (!categoriesVisible) {
-                            Text(
-                                "◀ $categoryTitle · ${visibleChannels.size}  —  «Влево» у края возвращает категории",
-                                style = MaterialTheme.typography.labelMedium, color = ZenithOnSurface.copy(alpha = 0.55f),
-                                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(bottom = ZenithDimens.paddingXS)
-                            )
-                        }
                         if (grabbedId != null) {
                             Text(
                                 "Перемещение: стрелки — двигать канал, OK — оставить здесь, «Назад» — отменить",
@@ -382,7 +489,7 @@ fun ChannelsBrowseScreen(
                             } * appearance.sizeMultiplier
                             LazyVerticalGrid(
                                 state = gridState,
-                                columns = GridCells.Adaptive(minCell),
+                                columns = if (chStyle == CardStyle.LIST) GridCells.Fixed(1) else GridCells.Adaptive(minCell),
                                 modifier = Modifier.weight(1f).fillMaxWidth()
                                     .onGloballyPositioned { gridLeftPx = it.positionInRoot().x }
                                     .onSizeChanged { gridWidthPx = it.width },
@@ -401,10 +508,11 @@ fun ChannelsBrowseScreen(
                                         grabbed = grabbedId == ch.id,
                                         epgVersion = epgVersion,
                                         viewModel = viewModel,
-                                        onClick = { if (editMode) editorId = ch.id else onPlayChannel(ch.id) },
+                                        isLast = ch.id == lastPlayedId,
+                                        onClick = { if (editMode) editorId = ch.id else { pushRecent(ch.id); onPlayChannel(ch.id) } },
                                         onLongClick = { editorId = ch.id },
                                         onFocused = { focusedId = ch.id; focusOnCategory = false },
-                                        modifier = (if (index == 0) Modifier.focusRequester(firstRowRequester) else Modifier)
+                                        modifier = (if (index == (if (startIndex > 0) startIndex else 0)) Modifier.focusRequester(firstRowRequester) else Modifier)
                                             .then(if (ch.id == (grabbedId ?: focusTileId)) Modifier.focusRequester(grabRequester) else Modifier)
                                             .onGloballyPositioned { leftHolder[0] = it.positionInRoot().x }
                                             .onPreviewKeyEvent { e ->
@@ -445,8 +553,12 @@ fun ChannelsBrowseScreen(
             onToggleEdit = { onEditModeChange(!editMode) },
             onOpenSources = onOpenSources,
             onCardStyle = { viewModel.setChannelCardStyle(it) },
-            onDismiss = { menuOpen = false }
+            onDismiss = { menuOpen = false },
+            onParental = { parentalOpen = true }
         )
+    }
+    if (parentalOpen) {
+        ParentalDialog(parental = viewModel.parental, onChanged = { viewModel.load() }, onDismiss = { parentalOpen = false })
     }
 
     editorId?.let { id -> allChannels.firstOrNull { it.id == id } }?.let { ch ->
@@ -599,6 +711,39 @@ fun ChannelsBrowseScreen(
     }
 }
 
+@Composable
+private fun NumberBadge(n: Int, modifier: Modifier = Modifier) {
+    Text(
+        fmtNum(n), style = MaterialTheme.typography.labelSmall, color = Color.White, maxLines = 1,
+        modifier = modifier.clip(RoundedCornerShape(6.dp)).background(Color.Black.copy(alpha = 0.45f)).padding(horizontal = 5.dp, vertical = 1.dp)
+    )
+}
+
+/** Логотип канала на светлой подложке с номером «001» в углу. */
+@Composable
+private fun LogoWithBadge(item: ChannelUiItem, modifier: Modifier, fraction: Float) {
+    Box(modifier.clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.10f)), Alignment.Center) {
+        if (item.logo != null) com.platinum.ott.presentation.components.ChannelLogoImage(model = item.logo, name = item.canonicalName, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize(fraction))
+        else Text(item.canonicalName.take(2).uppercase(), color = ZenithOnSurface.copy(alpha = 0.5f), style = MaterialTheme.typography.titleMedium)
+        NumberBadge(item.channelNumber, Modifier.align(Alignment.TopStart).padding(4.dp))
+    }
+}
+
+/** «Название передачи ... Ещё N мин» + полоска прогресса, либо прочерк, если программы нет. */
+@Composable
+private fun NowLine(now: ChannelsViewModel.NowShort?) {
+    if (now != null) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(now.title, style = MaterialTheme.typography.bodySmall, color = ZenithOnSurface.copy(alpha = 0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text("  Ещё ${leftMinutes(now.endMs)} мин", style = MaterialTheme.typography.labelSmall, color = ZenithOnSurface.copy(alpha = 0.5f), maxLines = 1)
+        }
+        Spacer(Modifier.height(4.dp))
+        ProgressLine(now.progress)
+    } else {
+        Text("Прямой эфир", style = MaterialTheme.typography.bodySmall, color = ZenithOnSurface.copy(alpha = 0.45f), maxLines = 1)
+    }
+}
+
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun ChannelTileTv(
@@ -607,6 +752,7 @@ private fun ChannelTileTv(
     isFavorite: Boolean,
     editMode: Boolean,
     grabbed: Boolean = false,
+    isLast: Boolean = false,
     epgVersion: Int,
     viewModel: ChannelsViewModel,
     onClick: () -> Unit,
@@ -615,14 +761,16 @@ private fun ChannelTileTv(
     modifier: Modifier = Modifier
 ) {
     // Программа грузится только для реально скомпонованных (видимых) плиток, обновление раз в минуту.
-    var now by remember(item.id) { mutableStateOf<Pair<String, Float>?>(null) }
+    var now by remember(item.id) { mutableStateOf<ChannelsViewModel.NowShort?>(null) }
     LaunchedEffect(item.id, epgVersion) {
         while (true) {
-            now = viewModel.nowPlaying(item.id)
+            now = viewModel.nowShort(item.id)
             kotlinx.coroutines.delay(60_000)
         }
     }
     val tileShape = RoundedCornerShape(14.dp)
+    val dim = if (editMode && !item.isVisible) 0.45f else if (item.healthStatus == "dead") 0.5f else 1f
+    val accent = MaterialTheme.colorScheme.primary
     Surface(
         onClick = onClick,
         onLongClick = onLongClick,
@@ -633,101 +781,114 @@ private fun ChannelTileTv(
         ),
         // Захваченный канал выделен акцентной рамкой и «↕» — видно, что именно двигается.
         border = ClickableSurfaceDefaults.border(
-            border = if (grabbed) Border(BorderStroke(3.dp, MaterialTheme.colorScheme.primary), shape = tileShape) else Border.None,
-            focusedBorder = Border(BorderStroke(if (grabbed) 3.dp else 2.dp, MaterialTheme.colorScheme.primary), shape = tileShape)
+            border = if (grabbed) Border(BorderStroke(3.dp, accent), shape = tileShape) else Border.None,
+            focusedBorder = Border(BorderStroke(if (grabbed) 3.dp else 2.dp, accent), shape = tileShape)
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         modifier = modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) onFocused() }
     ) {
         if (style != CardStyle.POSTER) {
-            // Широкая плитка / строка списка: логотип слева, справа название и «сейчас в эфире».
-            Row(
-                Modifier.fillMaxWidth().padding(ZenithDimens.paddingS).alpha(if (editMode && !item.isVisible) 0.45f else 1f),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (style == CardStyle.LIST) {
-                    Text("${item.channelNumber}", style = MaterialTheme.typography.labelMedium, color = ZenithOnSurface.copy(alpha = 0.5f), modifier = Modifier.width(44.dp))
-                }
-                Box(Modifier.width(88.dp).height(56.dp).clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.10f)), Alignment.Center) {
-                    if (item.logo != null) com.platinum.ott.presentation.components.ChannelLogoImage(model = item.logo, name = item.canonicalName, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize(0.8f))
-                    else Text(item.canonicalName.take(2).uppercase(), color = ZenithOnSurface.copy(alpha = 0.5f), style = MaterialTheme.typography.titleMedium)
-                }
+            // Широкая плитка / строка списка: логотип с номером слева, название и «сейчас в эфире», справа — значки.
+            val list = style == CardStyle.LIST
+            Row(Modifier.fillMaxWidth().padding(ZenithDimens.paddingS).alpha(dim), verticalAlignment = Alignment.CenterVertically) {
+                LogoWithBadge(item, Modifier.width(if (list) 96.dp else 88.dp).height(if (list) 60.dp else 56.dp), 0.78f)
                 Spacer(Modifier.width(ZenithDimens.paddingSM))
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(item.canonicalName, style = MaterialTheme.typography.titleSmall, color = ZenithOnSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                        if (grabbed) Text("  ↕", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall)
-                        else if (editMode && !item.isVisible) Text("  скрыт", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
-                        else if (isFavorite) Text("  ★", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+                        Text(item.canonicalName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = ZenithOnSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                        item.qualities.firstOrNull()?.let { q -> Text("  $q", style = MaterialTheme.typography.labelSmall, color = accent.copy(alpha = 0.85f), maxLines = 1) }
+                        if (editMode && !item.isVisible && !grabbed) Text("  скрыт", color = accent, style = MaterialTheme.typography.labelSmall)
                     }
-                    val program = now
-                    if (program != null) {
-                        Text(program.first, style = MaterialTheme.typography.bodySmall, color = ZenithOnSurface.copy(alpha = 0.65f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Spacer(Modifier.height(4.dp))
-                        ProgressLine(program.second)
-                    } else {
-                        Text("—", style = MaterialTheme.typography.bodySmall, color = ZenithOnSurface.copy(alpha = 0.3f), maxLines = 1)
-                    }
+                    NowLine(now)
                 }
+                Spacer(Modifier.width(ZenithDimens.paddingS))
+                if (grabbed) Text("↕", color = accent, style = MaterialTheme.typography.titleSmall)
+                else if (isFavorite) Icon(Icons.Default.Favorite, contentDescription = "В избранном", tint = ZenithOnSurface, modifier = Modifier.size(20.dp))
+                else if (isLast) Icon(Icons.Default.Sensors, contentDescription = "Смотрели последним", tint = ZenithOnSurface.copy(alpha = 0.7f), modifier = Modifier.size(20.dp))
             }
             return@Surface
         }
-        // В режиме «Править» скрытые каналы приглушены.
-        Column(Modifier.padding(ZenithDimens.paddingS).alpha(if (editMode && !item.isVisible) 0.45f else 1f)) {
-            // Верх плитки: логотип на светлой подложке (тёмные логотипы читаются), номер и звезда по углам.
+        // Плитка: сверху логотип с номером, под ним название, передача и «Ещё N мин».
+        Column(Modifier.padding(ZenithDimens.paddingS).alpha(dim)) {
             Box(
                 Modifier.fillMaxWidth().aspectRatio(1.6f).clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.10f)),
                 Alignment.Center
             ) {
                 if (item.logo != null) com.platinum.ott.presentation.components.ChannelLogoImage(model = item.logo, name = item.canonicalName, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize(0.72f))
                 else Text(item.canonicalName.take(2).uppercase(), color = ZenithOnSurface.copy(alpha = 0.5f), style = MaterialTheme.typography.titleMedium)
-                Text("${item.channelNumber}", style = MaterialTheme.typography.labelSmall, color = ZenithOnSurface.copy(alpha = 0.6f), modifier = Modifier.align(Alignment.TopStart).padding(6.dp))
-                if (grabbed) Text("↕", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp))
-                else if (editMode && !item.isVisible) Text("скрыт", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp))
-                else if (isFavorite) Text("★", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp))
+                NumberBadge(item.channelNumber, Modifier.align(Alignment.TopStart).padding(6.dp))
+                if (grabbed) Text("↕", color = accent, style = MaterialTheme.typography.titleSmall, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp))
+                else if (editMode && !item.isVisible) Text("скрыт", color = accent, style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp))
+                else if (isFavorite) Icon(Icons.Default.Favorite, contentDescription = "В избранном", tint = Color.White, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(18.dp))
+                else if (isLast) Icon(Icons.Default.Sensors, contentDescription = "Смотрели последним", tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(18.dp))
             }
             Spacer(Modifier.height(ZenithDimens.paddingXS))
-            Text(item.canonicalName, style = MaterialTheme.typography.titleSmall, color = ZenithOnSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val program = now
-            if (program != null) {
-                Text(program.first, style = MaterialTheme.typography.bodySmall, color = ZenithOnSurface.copy(alpha = 0.65f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(4.dp))
-                ProgressLine(program.second)
-            } else {
-                Text("—", style = MaterialTheme.typography.bodySmall, color = ZenithOnSurface.copy(alpha = 0.3f), maxLines = 1)
-            }
+            Text(item.canonicalName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = ZenithOnSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            NowLine(now)
         }
     }
 }
 
+/**
+ * Правая панель выбранного канала: дата, передача сейчас с временем, значком LIVE, «закончится через N минут»,
+ * полосой прогресса и списком ближайших передач; если программы нет — «Программа пока недоступна».
+ */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun ChannelPanel(channel: ChannelUiItem?, viewModel: ChannelsViewModel, epgVersion: Int, modifier: Modifier = Modifier) {
     Column(
-        modifier.clip(ZenithShapeSmall).background(ZenithOnSurface.copy(alpha = 0.05f)).verticalScroll(rememberScrollState()).padding(ZenithDimens.paddingSM),
+        modifier.clip(RoundedCornerShape(20.dp)).background(ZenithOnSurface.copy(alpha = 0.06f)).verticalScroll(rememberScrollState()).padding(ZenithDimens.paddingM),
         verticalArrangement = Arrangement.spacedBy(ZenithDimens.paddingS)
     ) {
         if (channel == null) return@Column
         var info by remember(channel.id) { mutableStateOf<ChannelsViewModel.NowNext?>(null) }
-        LaunchedEffect(channel.id, epgVersion) { info = null; info = viewModel.nowNext(channel.id) }
+        var slots by remember(channel.id) { mutableStateOf<List<ChannelsViewModel.Slot>>(emptyList()) }
+        var loaded by remember(channel.id) { mutableStateOf(false) }
+        var tick by remember { mutableStateOf(0L) }
+        LaunchedEffect(channel.id, epgVersion) {
+            loaded = false; info = null; slots = emptyList()
+            info = viewModel.nowNext(channel.id)
+            slots = viewModel.upcoming(channel.id, 5)
+            loaded = true
+        }
+        // Раз в полминуты пересчитываем «закончится через…».
+        LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(30_000); tick++ } }
         val fmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+        val dateFmt = remember { SimpleDateFormat("d MMMM • EEEE", Locale("ru")) }
 
-        ChannelLogo(channel, 96.dp)
-        Text("${channel.channelNumber}  ·  ${channel.canonicalName}", style = MaterialTheme.typography.titleMedium, color = ZenithOnSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ChannelLogo(channel, 44.dp)
+            Spacer(Modifier.width(ZenithDimens.paddingS))
+            Text("${fmtNum(channel.channelNumber)}  ·  ${channel.canonicalName}", style = MaterialTheme.typography.titleSmall, color = ZenithOnSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text(dateFmt.format(Date()), style = MaterialTheme.typography.bodyMedium, color = ZenithOnSurface.copy(alpha = 0.7f))
+        Spacer(Modifier.height(ZenithDimens.paddingXS))
         val i = info
         if (i == null) {
-            Text("Нет данных о программе передач", style = MaterialTheme.typography.bodySmall, color = ZenithOnSurface.copy(alpha = 0.5f))
+            if (loaded) Text("Программа пока недоступна", style = MaterialTheme.typography.bodyMedium, color = ZenithOnSurface.copy(alpha = 0.55f))
         } else {
-            Text("Сейчас · ${fmt.format(Date(i.startMs))}–${fmt.format(Date(i.endMs))}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-            Text(i.title, style = MaterialTheme.typography.bodyLarge, color = ZenithOnSurface, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("${fmt.format(Date(i.startMs))}–${fmt.format(Date(i.endMs))}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = ZenithOnSurface, modifier = Modifier.weight(1f))
+                Text(
+                    "LIVE", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color.White,
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFFD64550)).padding(horizontal = 8.dp, vertical = 2.dp)
+                )
+            }
+            Text(i.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = ZenithOnSurface, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            val left = remember(tick, i.endMs) { leftMinutes(i.endMs) }
+            Text("Закончится через ${ruMinutes(left)}", style = MaterialTheme.typography.bodyMedium, color = ZenithOnSurface.copy(alpha = 0.75f))
             ProgressLine(i.progress)
             if (!i.description.isNullOrBlank()) {
-                Text(i.description, style = MaterialTheme.typography.bodySmall, color = ZenithOnSurface.copy(alpha = 0.65f), maxLines = 4, overflow = TextOverflow.Ellipsis)
+                Text(i.description, style = MaterialTheme.typography.bodySmall, color = ZenithOnSurface.copy(alpha = 0.6f), maxLines = 4, overflow = TextOverflow.Ellipsis)
             }
-            if (i.nextTitle != null) {
-                Spacer(Modifier.height(ZenithDimens.paddingXS))
-                Text("Далее", style = MaterialTheme.typography.labelMedium, color = ZenithOnSurface.copy(alpha = 0.5f))
-                Text(i.nextTitle, style = MaterialTheme.typography.bodyMedium, color = ZenithOnSurface.copy(alpha = 0.85f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (slots.isNotEmpty()) {
+                Spacer(Modifier.height(ZenithDimens.paddingS))
+                slots.forEach { slot ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.Top) {
+                        Text(fmt.format(Date(slot.startMs)), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = ZenithOnSurface, modifier = Modifier.width(64.dp))
+                        Text(slot.title, style = MaterialTheme.typography.bodyMedium, color = ZenithOnSurface.copy(alpha = 0.9f), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    }
+                }
             }
         }
     }
@@ -785,6 +946,7 @@ private fun ProgressLine(fraction: Float) {
 @Composable
 private fun CategoryRow(
     title: String, count: Int, selected: Boolean,
+    icon: ImageVector,
     hiddenMark: Boolean = false,
     requester: FocusRequester? = null,
     onClick: (() -> Unit)? = null, onLongClick: (() -> Unit)? = null,
@@ -817,7 +979,9 @@ private fun CategoryRow(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(if (hiddenMark) "$title (скрыта)" else title, style = MaterialTheme.typography.bodyMedium, color = if (selected) ZenithOnSurface else ZenithOnSurface.copy(alpha = if (hiddenMark) 0.4f else 0.75f), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Icon(icon, contentDescription = null, tint = if (selected) accent else ZenithOnSurface.copy(alpha = 0.7f), modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(ZenithDimens.paddingS))
+            Text(if (hiddenMark) "$title (скрыта)" else title, style = MaterialTheme.typography.bodyMedium, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, color = if (selected) ZenithOnSurface else ZenithOnSurface.copy(alpha = if (hiddenMark) 0.4f else 0.75f), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             Text("$count", style = MaterialTheme.typography.labelSmall, color = ZenithOnSurface.copy(alpha = 0.5f))
         }
     }

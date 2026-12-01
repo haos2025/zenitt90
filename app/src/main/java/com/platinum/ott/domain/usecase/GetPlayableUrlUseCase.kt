@@ -212,7 +212,7 @@ class GetPlayableUrlUseCase(
         val streams = channelStreamDao.getByChannelId(channelId)
         if (streams.isEmpty()) return emptyList()
         return streams
-            .sortedWith(compareBy({ CHANNEL_STATUS_RANK[it.lastCheckStatus] ?: 1 }, { it.priority }))
+            .sortedWith(compareBy({ CHANNEL_STATUS_RANK[it.lastCheckStatus] ?: 1 }, { it.priority }, { com.platinum.ott.data.repository.ChannelNameParts.parse(it.rawTitle.orEmpty()).qualityRank }))
             .mapIndexed { index, stream -> stream.toStreamVariant(index, channel.canonicalName) }
     }
 
@@ -241,7 +241,7 @@ class GetPlayableUrlUseCase(
         val streams = channelStreamDao.getByChannelId(channelId).filter { it.catchupDays > 0 }
         if (streams.isEmpty()) return emptyList()
         return streams
-            .sortedWith(compareBy({ CHANNEL_STATUS_RANK[it.lastCheckStatus] ?: 1 }, { it.priority }))
+            .sortedWith(compareBy({ CHANNEL_STATUS_RANK[it.lastCheckStatus] ?: 1 }, { it.priority }, { com.platinum.ott.data.repository.ChannelNameParts.parse(it.rawTitle.orEmpty()).qualityRank }))
             .mapIndexedNotNull { index, stream ->
                 val source = playlistSourceDao.getById(stream.sourceId) ?: return@mapIndexedNotNull null
                 val url = CatchupUrlBuilder.build(stream, source, window.startMillis, window.endMillis) ?: return@mapIndexedNotNull null

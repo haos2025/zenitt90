@@ -43,6 +43,7 @@ import com.platinum.ott.ui.theme.ZenithShapeSmall
 import com.platinum.ott.ui.theme.ZenithSurface
 import androidx.tv.material3.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Плеер ТВ. Оверлей управления — двухуровневый (модель Б), содержимое зависит от
@@ -114,6 +115,7 @@ fun PlayerScreen(
         }
     }
     val showSeekToast: (String) -> Unit = { text -> seekToast = text; seekToastNonce++ }
+    val restartScope = rememberCoroutineScope()
 
     // PROMPT_EPG.md, подзадача 6 (заппинг по номерам) — только для живых
     // каналов (movieId с префиксом "ch_", проверяется и здесь, и ещё раз в
@@ -323,7 +325,17 @@ fun PlayerScreen(
                     Key.MediaPause -> { viewModel.exoPlayer.pause(); return@onKeyEvent true }
                     Key.MediaPlayPause -> { touchControls(); viewModel.togglePlayPause(); return@onKeyEvent true }
                     Key.MediaFastForward -> { if (isChannel && !ready.isCatchup) return@onKeyEvent false; viewModel.seekForward(); showSeekToast("+10 сек"); return@onKeyEvent true }
-                    Key.MediaRewind -> { if (isChannel && !ready.isCatchup) return@onKeyEvent false; viewModel.seekBackward(); showSeekToast("-10 сек"); return@onKeyEvent true }
+                    Key.MediaRewind -> {
+                        // В прямом эфире «Перемотка» = смотреть текущую передачу с начала (архив канала).
+                        if (isChannel && !ready.isCatchup) {
+                            restartScope.launch {
+                                val problem = viewModel.restartCurrentProgram()
+                                showSeekToast(problem ?: "С начала передачи")
+                            }
+                            return@onKeyEvent true
+                        }
+                        viewModel.seekBackward(); showSeekToast("-10 сек"); return@onKeyEvent true
+                    }
                     Key.ChannelUp -> { if (isChannel) { viewModel.zapToNextChannel(); touchControls(); return@onKeyEvent true } else return@onKeyEvent false }
                     Key.ChannelDown -> { if (isChannel) { viewModel.zapToPreviousChannel(); touchControls(); return@onKeyEvent true } else return@onKeyEvent false }
                     else -> {}

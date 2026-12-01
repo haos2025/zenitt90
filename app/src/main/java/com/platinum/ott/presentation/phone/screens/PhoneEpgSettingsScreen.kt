@@ -16,6 +16,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import com.platinum.ott.core.platform.ZenithDimens
+import com.platinum.ott.presentation.screens.epg.EpgCustomUrlDialog
 import com.platinum.ott.presentation.screens.epg.EpgSettingsViewModel
 import com.platinum.ott.presentation.screens.epg.epgAdvice
 import com.platinum.ott.presentation.screens.epg.epgHeadline
@@ -30,6 +31,12 @@ fun PhoneEpgSettingsScreen(
     viewModel: EpgSettingsViewModel = hiltViewModel()
 ) {
     val status by viewModel.status.collectAsStateWithLifecycle()
+    var showUrlDialog by remember { mutableStateOf(false) }
+    if (showUrlDialog) EpgCustomUrlDialog(
+        initial = viewModel.getCustomUrls(),
+        onSave = { viewModel.setCustomUrls(it); showUrlDialog = false; viewModel.refresh() },
+        onDismiss = { showUrlDialog = false }
+    )
     Scaffold(
         topBar = {
             TopAppBar(
@@ -52,6 +59,11 @@ fun PhoneEpgSettingsScreen(
                 ) { Text(if (status.running) "Идёт загрузка…" else "Обновить сейчас") }
                 if (status.running) CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
             }
+            OutlinedButton(
+                onClick = { showUrlDialog = true },
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                shape = ZenithShapeMedium
+            ) { Text("Свой адрес XMLTV") }
             Text(epgHeadline(status), style = MaterialTheme.typography.titleMedium)
             epgSummary(status)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
 

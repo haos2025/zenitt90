@@ -8,6 +8,9 @@ interface ChannelDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(channel: ChannelEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(channels: List<ChannelEntity>)
+
     @Query("SELECT * FROM channels ORDER BY sortOrder ASC")
     suspend fun getAll(): List<ChannelEntity>
 

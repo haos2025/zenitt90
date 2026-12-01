@@ -22,7 +22,8 @@ object EpgNameMatcher {
         s = bracket.replace(s) { m -> if (shift.containsMatchIn(m.value)) " " + shift.find(m.value)!!.value.replace(" ", "") + " " else " " }
         s = s.replace(Regex("[^\\p{L}\\p{N}+]+"), " ")
         s = boundary.replace(s, " ")
-        return s.split(' ').filter { it.isNotBlank() && it !in quality }
+        // «+0» — это «без сдвига» («Россия 1 +0 (Элиста)» = «Россия 1»); сдвиги +1…+9 остаются отдельными каналами.
+        return s.split(' ').filter { it.isNotBlank() && it !in quality && it != "+0" }
     }
 
     /** Ключи для поиска: полный и (если осмысленный) без слов «канал»/«channel». */

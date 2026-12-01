@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -81,6 +82,12 @@ fun PhoneChannelsBrowseScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { viewModel.load() }
+    var parentalOpen by remember { mutableStateOf(false) }
+    if (parentalOpen) {
+        com.platinum.ott.presentation.screens.channels.ParentalDialog(
+            parental = viewModel.parental, onChanged = { viewModel.load() }, onDismiss = { parentalOpen = false }
+        )
+    }
     val epgBusy by viewModel.epgBusy.collectAsStateWithLifecycle()
     val epgVersion by viewModel.epgVersion.collectAsStateWithLifecycle()
     val isChecking by viewModel.isChecking.collectAsStateWithLifecycle()
@@ -192,6 +199,7 @@ fun PhoneChannelsBrowseScreen(
                                 else Icon(Icons.Filled.Refresh, contentDescription = "Проверить все каналы")
                             }
                         }
+                        IconButton(onClick = { parentalOpen = true }) { Icon(Icons.Filled.Lock, contentDescription = "Каналы 18+ (PIN)") }
                         IconButton(onClick = { setEdit(!editMode) }) {
                             if (editMode) Icon(Icons.Filled.Check, contentDescription = "Готово")
                             else Icon(Icons.Filled.Edit, contentDescription = "Править")
@@ -439,6 +447,7 @@ private fun EditChannelRow(item: ChannelUiItem, highlight: Boolean, onClick: () 
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(item.canonicalName, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                item.qualities.firstOrNull()?.let { q -> Text(" $q", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f), maxLines = 1) }
                 item.regionHint?.let { Text(" ($it)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)) }
             }
             Text(
