@@ -19,7 +19,8 @@ fun ChannelsHubScreen(
     onBackPressed: () -> Unit,
     onPlayChannel: (String) -> Unit,
     onAddSourceClick: () -> Unit,
-    onOpenSources: () -> Unit
+    onOpenSources: () -> Unit,
+    onOpenEpg: () -> Unit = {}
 ) {
     var editMode by rememberSaveable { mutableStateOf(initialEdit) }
     ChannelsBrowseScreen(
@@ -28,6 +29,7 @@ fun ChannelsHubScreen(
         editMode = editMode,
         onEditModeChange = { editMode = it },
         onAddSourceClick = onAddSourceClick,
-        onOpenSources = onOpenSources
+        onOpenSources = onOpenSources,
+        onOpenEpg = onOpenEpg
     )
 }

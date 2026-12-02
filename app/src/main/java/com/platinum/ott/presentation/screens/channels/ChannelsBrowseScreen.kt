@@ -44,6 +44,10 @@ import androidx.compose.material.icons.filled.SportsSoccer
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.Stars
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.ViewList
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -104,6 +108,16 @@ private val NO_CATEGORY = HiddenChannelsStore.NO_CATEGORY
 /** Номер канала как на экране «001»: до трёх знаков с нулями, длиннее — как есть. */
 private fun fmtNum(n: Int): String = if (n in 0..999) n.toString().padStart(3, '0') else n.toString()
 
+/** Яркий бледно-голубой фокус и тёмный текст на нём — как у эталона. */
+private val FocusPale = Color(0xFFCFE0FF)
+private val FocusInk = Color(0xFF0E1A2E)
+
+/** Цвет подложки для канала без логотипа: стабильный по названию (у эталона плитки в цветах брендов). */
+private fun brandColor(name: String): Color {
+    val palette = listOf(0xFF2F5D9E, 0xFF8E3B46, 0xFF2E7D6B, 0xFF6A4C93, 0xFFB5651D, 0xFF3A6EA5, 0xFF7B8D2E, 0xFF9C3D7A)
+    return Color(palette[(name.hashCode() and 0x7fffffff) % palette.size])
+}
+
 private fun ruMinutes(n: Long): String {
     val m100 = n % 100; val m10 = n % 10
     val word = when { m100 in 11..14 -> "минут"; m10 == 1L -> "минуту"; m10 in 2..4 -> "минуты"; else -> "минут" }
@@ -154,6 +168,8 @@ fun ChannelsBrowseScreen(
     // Пустой экран («Каналов пока нет») ведёт к добавлению источника.
     onAddSourceClick: () -> Unit,
     onOpenSources: () -> Unit,
+    // Переход в «Телепрограмму» (кнопка «Программа передач» в правой панели).
+    onOpenEpg: () -> Unit = {},
     viewModel: ChannelsViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -367,6 +383,13 @@ fun ChannelsBrowseScreen(
                 contentDescription = "Избранное"
             )
             Spacer(Modifier.width(ZenithDimens.paddingS))
+            // Быстрый переключатель вида: плитка ⇄ список (то же, что «Меню → Вид карточек»).
+            TvPillButton(
+                if (chStyleNow == CardStyle.LIST) Icons.Default.GridView else Icons.Default.ViewList,
+                { viewModel.setChannelCardStyle(if (chStyleNow == CardStyle.LIST) CardStyle.POSTER else CardStyle.LIST) },
+                contentDescription = if (chStyleNow == CardStyle.LIST) "Показать плиткой" else "Показать списком"
+            )
+            Spacer(Modifier.width(ZenithDimens.paddingS))
             OutlinedButton(scale = OutlinedButtonDefaults.scale(focusedScale = 1f), onClick = { menuOpen = true }) {
                 Icon(Icons.Default.Menu, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(6.dp))
@@ -532,7 +555,12 @@ fun ChannelsBrowseScreen(
                         CategorySummaryPanel(categoryTitle, visibleChannels, favorites, Modifier.width(detailsWidth).fillMaxHeight())
                     } else {
                         val panelChannel = visibleChannels.firstOrNull { it.id == focusedId } ?: visibleChannels.firstOrNull()
-                        ChannelPanel(panelChannel, viewModel, epgVersion, Modifier.width(detailsWidth).fillMaxHeight())
+                        ChannelPanel(
+                            panelChannel, viewModel, epgVersion,
+                            onPlay = { panelChannel?.let { pushRecent(it.id); onPlayChannel(it.id) } },
+                            onOpenEpg = onOpenEpg,
+                            modifier = Modifier.width(detailsWidth).fillMaxHeight()
+                        )
                     }
                 }
             }
@@ -719,28 +747,32 @@ private fun NumberBadge(n: Int, modifier: Modifier = Modifier) {
     )
 }
 
-/** Логотип канала на светлой подложке с номером «001» в углу. */
+/** Логотип канала на подложке с номером «001» в углу; без логотипа — цветная плитка с инициалами. */
 @Composable
-private fun LogoWithBadge(item: ChannelUiItem, modifier: Modifier, fraction: Float) {
-    Box(modifier.clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.10f)), Alignment.Center) {
+private fun LogoWithBadge(item: ChannelUiItem, modifier: Modifier, fraction: Float, onLight: Boolean = false) {
+    val bg = if (item.logo == null) brandColor(item.canonicalName).copy(alpha = 0.85f)
+    else if (onLight) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.10f)
+    Box(modifier.clip(RoundedCornerShape(10.dp)).background(bg), Alignment.Center) {
         if (item.logo != null) com.platinum.ott.presentation.components.ChannelLogoImage(model = item.logo, name = item.canonicalName, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize(fraction))
-        else Text(item.canonicalName.take(2).uppercase(), color = ZenithOnSurface.copy(alpha = 0.5f), style = MaterialTheme.typography.titleMedium)
+        else Text(item.canonicalName.take(2).uppercase(), color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         NumberBadge(item.channelNumber, Modifier.align(Alignment.TopStart).padding(4.dp))
     }
 }
 
-/** «Название передачи ... Ещё N мин» + полоска прогресса, либо прочерк, если программы нет. */
+/** «Название передачи ... Ещё N мин» + (по желанию) полоска прогресса, либо «Прямой эфир», если программы нет. */
 @Composable
-private fun NowLine(now: ChannelsViewModel.NowShort?) {
+private fun NowLine(now: ChannelsViewModel.NowShort?, fg: Color = ZenithOnSurface, showBar: Boolean = true) {
     if (now != null) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(now.title, style = MaterialTheme.typography.bodySmall, color = ZenithOnSurface.copy(alpha = 0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            Text("  Ещё ${leftMinutes(now.endMs)} мин", style = MaterialTheme.typography.labelSmall, color = ZenithOnSurface.copy(alpha = 0.5f), maxLines = 1)
+            Text(now.title, style = MaterialTheme.typography.bodySmall, color = fg.copy(alpha = 0.75f), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text("  Ещё ${leftMinutes(now.endMs)} мин", style = MaterialTheme.typography.labelSmall, color = fg.copy(alpha = 0.6f), maxLines = 1)
         }
-        Spacer(Modifier.height(4.dp))
-        ProgressLine(now.progress)
+        if (showBar) {
+            Spacer(Modifier.height(4.dp))
+            ProgressLine(now.progress)
+        }
     } else {
-        Text("Прямой эфир", style = MaterialTheme.typography.bodySmall, color = ZenithOnSurface.copy(alpha = 0.45f), maxLines = 1)
+        Text("Прямой эфир", style = MaterialTheme.typography.bodySmall, color = fg.copy(alpha = 0.5f), maxLines = 1)
     }
 }
 
@@ -768,6 +800,8 @@ private fun ChannelTileTv(
             kotlinx.coroutines.delay(60_000)
         }
     }
+    var focused by remember { mutableStateOf(false) }
+    val fg = if (focused) FocusInk else ZenithOnSurface
     val tileShape = RoundedCornerShape(14.dp)
     val dim = if (editMode && !item.isVisible) 0.45f else if (item.healthStatus == "dead") 0.5f else 1f
     val accent = MaterialTheme.colorScheme.primary
@@ -777,45 +811,48 @@ private fun ChannelTileTv(
         shape = ClickableSurfaceDefaults.shape(tileShape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = ZenithOnSurface.copy(alpha = 0.06f),
-            focusedContainerColor = ZenithFocusContainerActive
+            focusedContainerColor = FocusPale
         ),
         // Захваченный канал выделен акцентной рамкой и «↕» — видно, что именно двигается.
         border = ClickableSurfaceDefaults.border(
             border = if (grabbed) Border(BorderStroke(3.dp, accent), shape = tileShape) else Border.None,
-            focusedBorder = Border(BorderStroke(if (grabbed) 3.dp else 2.dp, accent), shape = tileShape)
+            focusedBorder = if (grabbed) Border(BorderStroke(3.dp, accent), shape = tileShape) else Border.None
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-        modifier = modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) onFocused() }
+        modifier = modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocused() }
     ) {
         if (style != CardStyle.POSTER) {
             // Широкая плитка / строка списка: логотип с номером слева, название и «сейчас в эфире», справа — значки.
             val list = style == CardStyle.LIST
             Row(Modifier.fillMaxWidth().padding(ZenithDimens.paddingS).alpha(dim), verticalAlignment = Alignment.CenterVertically) {
-                LogoWithBadge(item, Modifier.width(if (list) 96.dp else 88.dp).height(if (list) 60.dp else 56.dp), 0.78f)
+                LogoWithBadge(item, Modifier.width(if (list) 96.dp else 88.dp).height(if (list) 60.dp else 56.dp), 0.78f, onLight = focused)
                 Spacer(Modifier.width(ZenithDimens.paddingSM))
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(item.canonicalName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = ZenithOnSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                        Text(item.canonicalName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                         item.qualities.firstOrNull()?.let { q -> Text("  $q", style = MaterialTheme.typography.labelSmall, color = accent.copy(alpha = 0.85f), maxLines = 1) }
                         if (editMode && !item.isVisible && !grabbed) Text("  скрыт", color = accent, style = MaterialTheme.typography.labelSmall)
                     }
-                    NowLine(now)
+                    NowLine(now, fg)
                 }
                 Spacer(Modifier.width(ZenithDimens.paddingS))
                 if (grabbed) Text("↕", color = accent, style = MaterialTheme.typography.titleSmall)
-                else if (isFavorite) Icon(Icons.Default.Favorite, contentDescription = "В избранном", tint = ZenithOnSurface, modifier = Modifier.size(20.dp))
-                else if (isLast) Icon(Icons.Default.Sensors, contentDescription = "Смотрели последним", tint = ZenithOnSurface.copy(alpha = 0.7f), modifier = Modifier.size(20.dp))
+                else if (isFavorite) Icon(Icons.Default.Favorite, contentDescription = "В избранном", tint = fg, modifier = Modifier.size(20.dp))
+                else if (isLast) Icon(Icons.Default.Sensors, contentDescription = "Смотрели последним", tint = fg.copy(alpha = 0.7f), modifier = Modifier.size(20.dp))
             }
             return@Surface
         }
         // Плитка: сверху логотип с номером, под ним название, передача и «Ещё N мин».
         Column(Modifier.padding(ZenithDimens.paddingS).alpha(dim)) {
             Box(
-                Modifier.fillMaxWidth().aspectRatio(1.6f).clip(RoundedCornerShape(10.dp)).background(Color.White.copy(alpha = 0.10f)),
+                Modifier.fillMaxWidth().aspectRatio(1.6f).clip(RoundedCornerShape(10.dp))
+                    .background(if (item.logo == null) brandColor(item.canonicalName).copy(alpha = 0.85f) else if (focused) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.10f)),
                 Alignment.Center
             ) {
                 if (item.logo != null) com.platinum.ott.presentation.components.ChannelLogoImage(model = item.logo, name = item.canonicalName, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize(0.72f))
-                else Text(item.canonicalName.take(2).uppercase(), color = ZenithOnSurface.copy(alpha = 0.5f), style = MaterialTheme.typography.titleMedium)
+                else Text(item.canonicalName.take(2).uppercase(), color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                // Полоска прогресса передачи по нижнему краю логотипа.
+                now?.let { n -> Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(n.progress.coerceIn(0f, 1f)).height(4.dp).background(accent)) }
                 NumberBadge(item.channelNumber, Modifier.align(Alignment.TopStart).padding(6.dp))
                 if (grabbed) Text("↕", color = accent, style = MaterialTheme.typography.titleSmall, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp))
                 else if (editMode && !item.isVisible) Text("скрыт", color = accent, style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp))
@@ -823,19 +860,54 @@ private fun ChannelTileTv(
                 else if (isLast) Icon(Icons.Default.Sensors, contentDescription = "Смотрели последним", tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(18.dp))
             }
             Spacer(Modifier.height(ZenithDimens.paddingXS))
-            Text(item.canonicalName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = ZenithOnSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            NowLine(now)
+            Text(item.canonicalName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            NowLine(now, fg, showBar = false)
+        }
+    }
+}
+
+/** Кнопка правой панели: тёмная плашка, в фокусе — яркая бледно-голубая с тёмным текстом. */
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun PanelButton(label: String, icon: ImageVector?, primary: Boolean, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val fg = if (focused) FocusInk else ZenithOnSurface
+    Surface(
+        onClick = onClick,
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = Color.White.copy(alpha = if (primary) 0.16f else 0.08f),
+            focusedContainerColor = FocusPale,
+            pressedContainerColor = FocusPale
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+        modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
+    ) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+            if (icon != null) {
+                Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(label, style = MaterialTheme.typography.labelLarge, color = fg, maxLines = 1)
         }
     }
 }
 
 /**
- * Правая панель выбранного канала: дата, передача сейчас с временем, значком LIVE, «закончится через N минут»,
- * полосой прогресса и списком ближайших передач; если программы нет — «Программа пока недоступна».
+ * Правая панель выбранного канала: большой логотип с номером, дата, «В эфире» с временем, название передачи,
+ * «закончится через N минут», прогресс, кнопки «Смотреть эфир» / «Программа передач ›» и список «Далее»
+ * (время, название, «до HH:MM · N мин»); если программы нет — «Программа пока недоступна».
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun ChannelPanel(channel: ChannelUiItem?, viewModel: ChannelsViewModel, epgVersion: Int, modifier: Modifier = Modifier) {
+private fun ChannelPanel(
+    channel: ChannelUiItem?,
+    viewModel: ChannelsViewModel,
+    epgVersion: Int,
+    onPlay: () -> Unit,
+    onOpenEpg: () -> Unit,
+    modifier: Modifier = Modifier
+) {
     Column(
         modifier.clip(RoundedCornerShape(20.dp)).background(ZenithOnSurface.copy(alpha = 0.06f)).verticalScroll(rememberScrollState()).padding(ZenithDimens.paddingM),
         verticalArrangement = Arrangement.spacedBy(ZenithDimens.paddingS)
@@ -848,7 +920,7 @@ private fun ChannelPanel(channel: ChannelUiItem?, viewModel: ChannelsViewModel, 
         LaunchedEffect(channel.id, epgVersion) {
             loaded = false; info = null; slots = emptyList()
             info = viewModel.nowNext(channel.id)
-            slots = viewModel.upcoming(channel.id, 5)
+            slots = viewModel.upcoming(channel.id, 6)
             loaded = true
         }
         // Раз в полминуты пересчитываем «закончится через…».
@@ -857,36 +929,45 @@ private fun ChannelPanel(channel: ChannelUiItem?, viewModel: ChannelsViewModel, 
         val dateFmt = remember { SimpleDateFormat("d MMMM • EEEE", Locale("ru")) }
 
         Row(verticalAlignment = Alignment.CenterVertically) {
-            ChannelLogo(channel, 44.dp)
+            LogoWithBadge(channel, Modifier.width(112.dp).height(72.dp), 0.78f)
             Spacer(Modifier.width(ZenithDimens.paddingS))
-            Text("${fmtNum(channel.channelNumber)}  ·  ${channel.canonicalName}", style = MaterialTheme.typography.titleSmall, color = ZenithOnSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(Modifier.weight(1f)) {
+                Text(channel.canonicalName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = ZenithOnSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(dateFmt.format(Date()), style = MaterialTheme.typography.bodySmall, color = ZenithOnSurface.copy(alpha = 0.7f), maxLines = 1)
+            }
         }
-        Text(dateFmt.format(Date()), style = MaterialTheme.typography.bodyMedium, color = ZenithOnSurface.copy(alpha = 0.7f))
-        Spacer(Modifier.height(ZenithDimens.paddingXS))
         val i = info
         if (i == null) {
             if (loaded) Text("Программа пока недоступна", style = MaterialTheme.typography.bodyMedium, color = ZenithOnSurface.copy(alpha = 0.55f))
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("${fmt.format(Date(i.startMs))}–${fmt.format(Date(i.endMs))}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = ZenithOnSurface, modifier = Modifier.weight(1f))
-                Text(
-                    "LIVE", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color.White,
-                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFFD64550)).padding(horizontal = 8.dp, vertical = 2.dp)
-                )
+                Box(Modifier.size(8.dp).clip(CircleShape).background(Color(0xFF3DDC84)))
+                Spacer(Modifier.width(6.dp))
+                Text("В эфире", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = Color(0xFF3DDC84))
+                Spacer(Modifier.weight(1f))
+                Text("${fmt.format(Date(i.startMs))}–${fmt.format(Date(i.endMs))}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = ZenithOnSurface)
             }
             Text(i.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = ZenithOnSurface, maxLines = 3, overflow = TextOverflow.Ellipsis)
             val left = remember(tick, i.endMs) { leftMinutes(i.endMs) }
             Text("Закончится через ${ruMinutes(left)}", style = MaterialTheme.typography.bodyMedium, color = ZenithOnSurface.copy(alpha = 0.75f))
             ProgressLine(i.progress)
             if (!i.description.isNullOrBlank()) {
-                Text(i.description, style = MaterialTheme.typography.bodySmall, color = ZenithOnSurface.copy(alpha = 0.6f), maxLines = 4, overflow = TextOverflow.Ellipsis)
+                Text(i.description, style = MaterialTheme.typography.bodySmall, color = ZenithOnSurface.copy(alpha = 0.6f), maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
-            if (slots.isNotEmpty()) {
-                Spacer(Modifier.height(ZenithDimens.paddingS))
-                slots.forEach { slot ->
-                    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.Top) {
-                        Text(fmt.format(Date(slot.startMs)), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = ZenithOnSurface, modifier = Modifier.width(64.dp))
-                        Text(slot.title, style = MaterialTheme.typography.bodyMedium, color = ZenithOnSurface.copy(alpha = 0.9f), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(ZenithDimens.paddingXS))
+        PanelButton("Смотреть эфир", Icons.Default.PlayArrow, primary = true, onClick = onPlay)
+        PanelButton("Программа передач  ›", Icons.Default.CalendarMonth, primary = false, onClick = onOpenEpg)
+        if (slots.isNotEmpty()) {
+            Spacer(Modifier.height(ZenithDimens.paddingXS))
+            Text("Далее", style = MaterialTheme.typography.labelLarge, color = ZenithOnSurface.copy(alpha = 0.55f))
+            slots.forEach { slot ->
+                val mins = ((slot.endMs - slot.startMs) / 60_000L).coerceAtLeast(1L)
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.Top) {
+                    Text(fmt.format(Date(slot.startMs)), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = ZenithOnSurface, modifier = Modifier.width(64.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(slot.title, style = MaterialTheme.typography.bodyMedium, color = ZenithOnSurface.copy(alpha = 0.92f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text("до ${fmt.format(Date(slot.endMs))} · $mins мин", style = MaterialTheme.typography.labelSmall, color = ZenithOnSurface.copy(alpha = 0.5f), maxLines = 1)
                     }
                 }
             }
