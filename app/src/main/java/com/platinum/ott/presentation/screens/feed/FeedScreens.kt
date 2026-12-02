@@ -25,6 +25,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -116,7 +117,7 @@ internal fun FeedChip(text: String, selected: Boolean, onClick: () -> Unit, modi
 }
 
 @Composable
-private fun Poster(path: String?, title: String, widthPx: Int, heightPx: Int, modifier: Modifier = Modifier) {
+internal fun Poster(path: String?, title: String, widthPx: Int, heightPx: Int, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val request = remember(path, widthPx, heightPx) {
         TmdbImage.posterUrl(path, widthPx)?.let { ImageRequest.Builder(context).data(it).size(widthPx, heightPx).crossfade(true).build() }
@@ -131,7 +132,7 @@ private fun Poster(path: String?, title: String, widthPx: Int, heightPx: Int, mo
 }
 
 @Composable
-private fun CardCaption(item: FeedItem, focused: Boolean) {
+internal fun CardCaption(item: FeedItem, focused: Boolean, absent: Boolean = false) {
     Text(
         item.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
         color = if (focused) ZenithOnSurface else ZenithOnSurface.copy(alpha = 0.8f)
@@ -141,15 +142,29 @@ private fun CardCaption(item: FeedItem, focused: Boolean) {
         if (item.rating > 0.0) { if (isNotEmpty()) append(" · "); append("★ ").append(String.format(java.util.Locale.US, "%.1f", item.rating)) }
     }
     if (sub.isNotEmpty()) Text(sub, maxLines = 1, fontSize = 11.sp, color = ZenithOnSurfaceVariant)
+    if (absent) Text("нет в каталоге", maxLines = 1, fontSize = 11.sp, color = ZenithOnSurfaceVariant.copy(alpha = 0.7f))
 }
 
-private fun categoryRoute(c: FeedCategory) =
+/** Красная метка «TV» в углу постера сериала. */
+@Composable
+internal fun TvBadge(modifier: Modifier = Modifier) {
+    Box(
+        modifier.padding(5.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xFFD32F2F)).padding(horizontal = 5.dp, vertical = 1.dp)
+    ) { Text("TV", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+}
+
+internal fun categoryRoute(c: FeedCategory) =
     "feed_category?title=${Uri.encode(c.title)}&types=${c.types.joinToString(",")}&filter=${Uri.encode(c.filter)}&votes=${c.ratingVotes ?: 0}"
 
 @Composable
-private fun PosterRow(
+internal fun PosterRow(
     entry: FeedEntry.Row, posterW: Dp, posterH: Dp, startPad: Dp,
-    onItem: (FeedItem) -> Unit, onPerson: (Int) -> Unit
+    onItem: (FeedItem) -> Unit, onPerson: (Int) -> Unit,
+    tvBadge: Boolean = false,
+    onMore: ((FeedCategory) -> Unit)? = null,
+    /** Результаты проверки каталога (FeedViewModel.catalog) и вызов проверки для карточки; null — пометок нет. */
+    catalog: Map<String, String>? = null,
+    onVisible: ((FeedItem) -> Unit)? = null
 ) {
     val focus = rememberRowFocusState()
     val density = LocalDensity.current
@@ -169,18 +184,38 @@ private fun PosterRow(
             modifier = Modifier.rowEntry(focus)
         ) {
             itemsIndexed(entry.items, key = { i, it -> "${i}_${it.key}" }) { index, item ->
+                if (onVisible != null) LaunchedEffect(item.key) { onVisible(item) }
+                val absent = catalog?.get(item.key) == ""
                 FocusRowCard(
                     width = posterW, imageHeight = posterH, state = focus, index = index,
                     onClick = { onItem(item) },
-                    image = { Poster(item.posterPath, item.title, wPx, hPx, Modifier.fillMaxSize()) },
-                    caption = { f -> CardCaption(item, f) }
+                    image = {
+                        Poster(item.posterPath, item.title, wPx, hPx, Modifier.fillMaxSize().alpha(if (absent) 0.45f else 1f))
+                        if (tvBadge && item.isTv) TvBadge(Modifier.align(Alignment.TopStart))
+                    },
+                    caption = { f -> CardCaption(item, f, absent) }
                 )
+            }
+            val more = entry.more
+            if (more != null && onMore != null) {
+                item(key = "more_${entry.id}") {
+                    FocusRowCard(
+                        width = posterW, imageHeight = posterH, state = focus, index = entry.items.size,
+                        onClick = { onMore(more) },
+                        image = {
+                            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface), contentAlignment = Alignment.Center) {
+                                Text("Ещё  ›", color = ZenithOnSurface, textAlign = TextAlign.Center, fontWeight = FontWeight.Bold)
+                            }
+                        },
+                        caption = { }
+                    )
+                }
             }
             val pid = entry.personId
             if (pid != null) {
                 item(key = "person_$pid") {
                     FocusRowCard(
-                        width = posterW, imageHeight = posterH, state = focus, index = entry.items.size,
+                        width = posterW, imageHeight = posterH, state = focus, index = entry.items.size + 1,
                         onClick = { onPerson(pid) },
                         image = {
                             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface), contentAlignment = Alignment.Center) {
@@ -227,7 +262,7 @@ private fun TileFace(tile: FeedTile, vm: FeedViewModel) {
 }
 
 @Composable
-private fun TileRow(entry: FeedEntry.Tiles, vm: FeedViewModel, startPad: Dp, onTile: (FeedTile) -> Unit) {
+internal fun TileRow(entry: FeedEntry.Tiles, vm: FeedViewModel, startPad: Dp, onTile: (FeedTile) -> Unit) {
     val focus = rememberRowFocusState()
     Column {
         Text(
@@ -344,7 +379,7 @@ fun FeedScreen(navController: NavHostController, isTv: Boolean, vm: FeedViewMode
                 ) {
                     itemsIndexed(entries, key = { i, e -> "${i}_${e.id}" }) { _, entry ->
                         when (entry) {
-                            is FeedEntry.Row -> PosterRow(entry, posterW, posterH, startPad, openItem) { pid -> navController.navigate("person/$pid") }
+                            is FeedEntry.Row -> PosterRow(entry, posterW, posterH, startPad, openItem, { pid -> navController.navigate("person/$pid") }, tvBadge = true, onMore = { c -> navController.navigate(categoryRoute(c)) })
                             is FeedEntry.Tiles -> TileRow(entry, vm, startPad) { tile -> navController.navigate(categoryRoute(tile.category)) }
                         }
                     }
@@ -499,9 +534,10 @@ internal fun FeedSettingsDialog(vm: FeedViewModel, onDismiss: (changed: Boolean)
     val flags = remember { mutableStateMapOf<String, Boolean>().apply { FlagGroups.flatMap { it.second }.forEach { (k, _) -> put(k, prefs.flag(k, FlagDefaults[k] ?: true)) } } }
     var minVotes by remember { mutableStateOf(prefs.minVotes) }
     var cyr by remember { mutableStateOf(prefs.cyrillicOnly) }
+    var noAsian by remember { mutableStateOf(prefs.noKoreanIndian) }
+    var obscure by remember { mutableStateOf(prefs.hideObscure) }
     var age by remember { mutableStateOf(prefs.age) }
     var asian by remember { mutableStateOf(prefs.excludeAsian) }
-    var startOnFeed by remember { mutableStateOf(prefs.startOnFeed) }
     var url by remember { mutableStateOf(vm.connectedUrl) }
     var connected by remember { mutableStateOf(vm.connectedUrl.isNotBlank()) }
     var status by remember { mutableStateOf("") }
@@ -527,6 +563,8 @@ internal fun FeedSettingsDialog(vm: FeedViewModel, onDismiss: (changed: Boolean)
                         }
                     }
                     SectionTitle("Фильтры")
+                    SettingLine("Без корейских и индийских", if (noAsian) "Вкл" else "Выкл") { noAsian = !noAsian; prefs.noKoreanIndian = noAsian; changed = true }
+                    SettingLine("Без малоизвестных", if (obscure) "Вкл" else "Выкл") { obscure = !obscure; prefs.hideObscure = obscure; changed = true }
                     SettingLine("Минимум голосов", minVotes.toString()) {
                         minVotes = VoteSteps[(VoteSteps.indexOf(minVotes) + 1).mod(VoteSteps.size)]; prefs.minVotes = minVotes; changed = true
                     }
@@ -537,9 +575,6 @@ internal fun FeedSettingsDialog(vm: FeedViewModel, onDismiss: (changed: Boolean)
                     SettingLine("Исключать", AsianLabels[asian.coerceIn(0, 2)]) {
                         asian = (asian + 1) % 3; prefs.excludeAsian = asian; changed = true
                     }
-                    SectionTitle("Приложение")
-                    SettingLine("Открывать приложение на ленте", if (startOnFeed) "Вкл" else "Выкл") { startOnFeed = !startOnFeed; prefs.startOnFeed = startOnFeed }
-
                     SectionTitle("Подключение своего набора")
                     Text(
                         "Ссылка на JSON-файл: списки стримингов, жанров, студий, франшиз и актёров. Недостающее берётся из встроенного набора.",
@@ -574,7 +609,7 @@ internal fun FeedSettingsDialog(vm: FeedViewModel, onDismiss: (changed: Boolean)
                     FeedChip("Сбросить", false, {
                         vm.resetPrefs()
                         flags.keys.toList().forEach { flags[it] = FlagDefaults[it] ?: true }
-                        minVotes = prefs.minVotes; cyr = prefs.cyrillicOnly; age = prefs.age; asian = prefs.excludeAsian; startOnFeed = prefs.startOnFeed
+                        minVotes = prefs.minVotes; noAsian = prefs.noKoreanIndian; obscure = prefs.hideObscure; cyr = prefs.cyrillicOnly; age = prefs.age; asian = prefs.excludeAsian
                         changed = true
                     })
                     Spacer(Modifier.width(8.dp))

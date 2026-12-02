@@ -51,7 +51,6 @@ import com.platinum.ott.navigation.navigateToTab
 private data class MoreItem(val route: String, val label: String, val icon: ImageVector)
 
 private val MoreItems = listOf(
-    MoreItem("feed", "Лента", Icons.Default.Explore),
     MoreItem("series", "Сериалы", Icons.Default.Movie),
     MoreItem("epg_grid", "Телепрограмма", Icons.Default.CalendarMonth),
     MoreItem("history", "История", Icons.Default.History),

@@ -22,6 +22,7 @@ data class FeedDto(
     val backdrop_path: String? = null,
     val vote_average: Double? = null,
     val vote_count: Int? = null,
+    val popularity: Double? = null,
     val original_language: String? = null,
     val origin_country: List<String>? = null,
     val overview: String? = null,
@@ -77,7 +78,9 @@ sealed interface FeedEntry {
         override val id: String,
         override val title: String,
         val items: List<FeedItem>,
-        val personId: Int? = null
+        val personId: Int? = null,
+        /** Куда ведёт карточка «Ещё» в конце ряда (страница каталога с сортировкой); null — карточки «Ещё» нет. */
+        val more: FeedCategory? = null
     ) : FeedEntry
 
     /** Ряд плиток (стриминги, жанры, студии). */

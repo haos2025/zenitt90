@@ -1,66 +1,150 @@
 package com.platinum.ott.presentation.phone.screens
 
-import com.platinum.ott.ui.theme.ZenithOnSurface
-import com.platinum.ott.navigation.navigateToTab
-
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Movie
-import androidx.compose.runtime.*
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import com.platinum.ott.core.platform.ZenithDimens
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
+import com.platinum.ott.core.platform.ZenithDimens
 import com.platinum.ott.data.local.entity.WatchHistoryEntity
+import com.platinum.ott.feed.FeedEntry
+import com.platinum.ott.feed.FeedItem
+import com.platinum.ott.feed.FeedMode
+import com.platinum.ott.navigation.navigateToTab
 import com.platinum.ott.presentation.components.MovieCard
-import com.platinum.ott.presentation.components.HomeInfoStrip
 import com.platinum.ott.presentation.phone.components.PhoneCatalogRow
-import com.platinum.ott.presentation.components.SkeletonCatalog
+import com.platinum.ott.presentation.screens.feed.FeedChip
+import com.platinum.ott.presentation.screens.feed.FeedSettingsDialog
+import com.platinum.ott.presentation.screens.feed.FeedViewModel
+import com.platinum.ott.presentation.screens.feed.PosterRow
+import com.platinum.ott.presentation.screens.feed.TileRow
+import com.platinum.ott.presentation.screens.feed.categoryRoute
+import com.platinum.ott.presentation.screens.home.CatalogBlock
+import com.platinum.ott.presentation.screens.home.ContinueBlock
+import com.platinum.ott.presentation.screens.home.EpisodesBlock
+import com.platinum.ott.presentation.screens.home.EpisodesRow
+import com.platinum.ott.presentation.screens.home.FeedBlock
 import com.platinum.ott.presentation.screens.home.HomeContentFilter
+import com.platinum.ott.presentation.screens.home.HomeFilters
+import com.platinum.ott.presentation.screens.home.HomeTop
 import com.platinum.ott.presentation.screens.home.HomeUiState
 import com.platinum.ott.presentation.screens.home.HomeViewModel
-import com.platinum.ott.presentation.screens.home.isPlaylistSourced
-import com.platinum.ott.presentation.screens.home.matchesFilter
+import com.platinum.ott.presentation.screens.home.NoteBlock
+import com.platinum.ott.presentation.screens.home.SectionsDialog
+import com.platinum.ott.presentation.screens.home.TopBlock
+import com.platinum.ott.presentation.screens.home.buildHomeBlocks
+import com.platinum.ott.ui.theme.ZenithOnSurface
+import com.platinum.ott.ui.theme.ZenithOnSurfaceVariant
+import kotlinx.coroutines.launch
 
 /**
- * Раньше здесь был плоский LazyVerticalGrid(GridCells.Fixed(3)) — карточки
- * от MovieCard.kt задают СВОЮ фиксированную ширину (ZenithDimens.cardWidth,
- * Platform.kt) — для Compact-экрана это 140dp. 140×3 = 420dp только под
- * карточки, без учёта отступов между ними — больше ширины почти любого
- * телефона (обычно 360-412dp), поэтому карточки визуально вылезали за
- * границы грида. LazyRow (как на TV) не делит ширину поровну — карточка
- * держит свою декларативную ширину, ряд просто скроллится горизонтально,
- * переполнение исчезает само по себе, без обрезки контента.
- *
- * PROMPT_HOME_FEED_REDESIGN.md — те же пять решений, что и на TV (см.
- * HomeScreen.kt): hero-баннер, "Продолжить просмотр", персонализация по
- * жанрам, маркер "Мой плейлист", вкладки-фильтры + переписанный триггер
- * пагинации с учётом новых элементов в начале списка.
+ * Единая главная телефона — тот же набор блоков, что и на ТВ (см. HomeScreen.kt, buildHomeBlocks):
+ * плитки сверху, свои ряды, лента TMDB, жанровые ряды каталога Zenith вперемешку. Баннера нет.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PhoneHomeScreen(navController: NavHostController, viewModel: HomeViewModel = hiltViewModel()) {
+fun PhoneHomeScreen(
+    navController: NavHostController,
+    viewModel: HomeViewModel = hiltViewModel(),
+    feedVm: FeedViewModel = hiltViewModel()
+) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val continueWatching by viewModel.continueWatching.collectAsStateWithLifecycle()
-    val recentlyAiredEpisode by viewModel.recentlyAiredEpisode.collectAsStateWithLifecycle()
-    var selectedFilter by remember { mutableStateOf(HomeContentFilter.ALL) }
+    val schedule by viewModel.episodeSchedule.collectAsStateWithLifecycle()
+    val entries by feedVm.entries.collectAsStateWithLifecycle()
+    val feedLoading by feedVm.loading.collectAsStateWithLifecycle()
+    val loadingMore by feedVm.loadingMore.collectAsStateWithLifecycle()
+    val mode by feedVm.mode.collectAsStateWithLifecycle()
+
+    var filterIdx by rememberSaveable { mutableIntStateOf(0) }
+    val filter = HomeFilters[filterIdx.coerceIn(0, HomeFilters.lastIndex)]
+    var showSettings by remember { mutableStateOf(false) }
+    var showSections by remember { mutableStateOf(false) }
+    var opening by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(Unit) { feedVm.startHome() }
+
+    val openItem: (FeedItem) -> Unit = { item ->
+        if (!opening) {
+            opening = true
+            scope.launch {
+                try {
+                    val id = feedVm.resolve(item)
+                    navController.navigate(if (id != null) "detail/$id" else "tmdb/${if (item.isTv) "tv" else "movie"}/${item.tmdbId}")
+                } finally { opening = false }
+            }
+        }
+    }
+
+    val genrePriority = viewModel.genrePriority
+    val blocks = remember(uiState, continueWatching, schedule, entries, mode, filter, genrePriority, feedLoading) {
+        buildHomeBlocks(
+            uiState, continueWatching, schedule, entries, mode, filter, genrePriority, feedLoading,
+            onRetryCatalog = { viewModel.loadCatalog() },
+            onSources = { navController.navigate("sources") },
+            onRetryFeed = { feedVm.reload() }
+        )
+    }
+
+    val modeNow by rememberUpdatedState(mode)
+    val filterNow by rememberUpdatedState(filter)
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            val info = listState.layoutInfo
+            (info.visibleItemsInfo.lastOrNull()?.index ?: -1) to info.totalItemsCount
+        }.collect { (last, total) ->
+            if (last >= 0 && last >= total - 3) {
+                feedVm.loadMore()
+                if (modeNow == FeedMode.MAIN && filterNow == HomeContentFilter.ALL) viewModel.loadMore()
+            }
+        }
+    }
+    val showSpinner by remember(blocks, uiState, feedLoading, loadingMore) {
+        derivedStateOf { loadingMore || feedLoading || (uiState is HomeUiState.Loading && mode == FeedMode.MAIN && blocks.size <= 1) }
+    }
 
     Scaffold(
-        // Раньше здесь была ещё и лупа рядом с "Сериалы" — до того, как
-        // "Поиск" появился в PhoneBottomBar.kt (PROMPT_NAVIGATION_SIDEBAR.md).
-        // Теперь это дублирующий вход на тот же экран (виден на скриншоте:
-        // лупа и сверху, и в нижней панели одновременно) — убрана отсюда,
-        // "Поиск" снизу остаётся единственным входом. "Сериалы" — другой
-        // экран (browse-всех-сериалов), не дублируется больше нигде, остаётся.
+        // «Поиск» живёт в нижней панели, «Сериалы» — отдельный экран, поэтому здесь только значок сериалов.
         topBar = {
             TopAppBar(
                 title = { Text("ZENITH", color = MaterialTheme.colorScheme.primary) },
@@ -71,104 +155,80 @@ fun PhoneHomeScreen(navController: NavHostController, viewModel: HomeViewModel =
         },
         bottomBar = { PhoneBottomBar(navController) }
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding).background(MaterialTheme.colorScheme.background)) {
-            when (val state = uiState) {
-                // Раньше здесь был голый CircularProgressIndicator — SkeletonCatalog
-                // имитирует форму будущих рядов, тот же адаптивный размер карточек.
-                is HomeUiState.Loading -> SkeletonCatalog(modifier = Modifier.fillMaxSize())
-                is HomeUiState.Error -> Box(Modifier.fillMaxSize(), Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("⚠ ${state.message}", color = MaterialTheme.colorScheme.error)
-                        Spacer(Modifier.height(ZenithDimens.paddingS))
-                        Button(onClick = { viewModel.loadCatalog() }) { Text("Повторить") }
+        Column(Modifier.fillMaxSize().padding(padding).background(MaterialTheme.colorScheme.background)) {
+            if (opening || (uiState as? HomeUiState.Success)?.isBackendLoading == true) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+            LazyColumn(
+                state = listState,
+                verticalArrangement = Arrangement.spacedBy(ZenithDimens.paddingM),
+                contentPadding = PaddingValues(top = ZenithDimens.paddingS, bottom = ZenithDimens.paddingM),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                items(blocks, key = { it.key }) { b ->
+                    when (b) {
+                        is TopBlock -> HomeTop(
+                            mode = mode, filter = filter,
+                            onMode = { feedVm.setMode(it) },
+                            onSections = { showSections = true },
+                            onChannels = { navController.navigateToTab("channels") },
+                            onFilter = { f -> filterIdx = if (f == filter) 0 else HomeFilters.indexOf(f) },
+                            onRefresh = { feedVm.reload(); viewModel.loadCatalog() },
+                            onSettings = { showSettings = true },
+                            pad = 12.dp, tileSize = 92.dp,
+                            extraTiles = listOf<Pair<String, () -> Unit>>(
+                                "Избранное" to { navController.navigateToTab("favorites") },
+                                "История" to { navController.navigateToTab("history") },
+                                "Настройки" to { navController.navigateToTab("settings") }
+                            )
+                        )
+                        is ContinueBlock -> PhoneContinueWatchingRow(entries = continueWatching, onClick = { navController.navigate("detail/$it") })
+                        is EpisodesBlock -> EpisodesRow(schedule, continueWatching, pad = 12.dp, compact = true) { id -> navController.navigate("series/$id") }
+                        is CatalogBlock -> PhoneCatalogRow(
+                            title = b.title, movies = b.movies, onMovieClick = { navController.navigate("detail/$it") },
+                            resolvedPosters = viewModel.resolvedPosters,
+                            onResolvePoster = { movie, widthPx -> viewModel.resolvePosterIfNeeded(movie, widthPx) },
+                            isPlaylistRow = b.playlist
+                        )
+                        is FeedBlock -> when (val e = b.entry) {
+                            is FeedEntry.Row -> PosterRow(
+                                e, 110.dp, 165.dp, 12.dp, openItem,
+                                { pid -> navController.navigate("person/$pid") },
+                                tvBadge = true,
+                                onMore = { c -> navController.navigate(categoryRoute(c)) },
+                                catalog = feedVm.catalog,
+                                onVisible = { item -> feedVm.checkCatalog(item) }
+                            )
+                            is FeedEntry.Tiles -> TileRow(e, feedVm, 12.dp) { tile -> navController.navigate(categoryRoute(tile.category)) }
+                        }
+                        is NoteBlock -> Column(Modifier.padding(horizontal = 12.dp)) {
+                            Text(b.text, color = ZenithOnSurfaceVariant)
+                            if (b.actionLabel != null && b.action != null) {
+                                Spacer(Modifier.height(8.dp))
+                                FeedChip(b.actionLabel, false, b.action)
+                            }
+                        }
                     }
                 }
-                is HomeUiState.Success -> {
-                    Column(Modifier.fillMaxSize()) {
-                        // PROMPT_HOME_LOADING_FIX.md, п.1 — плейлист уже
-                        // показан ниже, backend-каталог ещё грузится. Тонкая
-                        // полоса поверх уже видимого контента, не
-                        // полноэкранный Loading.
-                        if (state.isBackendLoading) {
-                            LinearProgressIndicator(Modifier.fillMaxWidth())
-                        }
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(ZenithDimens.paddingS),
-                            modifier = Modifier.padding(horizontal = ZenithDimens.paddingM, vertical = ZenithDimens.paddingS)
-                        ) {
-                            HomeContentFilter.values().forEach { filter ->
-                                // ФИКС (аудит) — тот же баг и то же решение, что в HomeScreen.kt (TV):
-                                // канал не Movie, фильтровать по нему этот список бессмысленно.
-                                val onFilterClick = {
-                                    if (filter == HomeContentFilter.CHANNELS) navController.navigate("channels")
-                                    else selectedFilter = filter
-                                }
-                                FilterChip(selected = selectedFilter == filter, onClick = onFilterClick, label = { Text(filter.label) })
-                            }
-                            FilterChip(selected = false, onClick = { navController.navigate("feed") }, label = { Text("Лента") })
-                        }
-
-                        val filteredMovies = remember(state.movies, selectedFilter) {
-                            state.movies.filter { it.matchesFilter(selectedFilter) }
-                        }
-                        val grouped = remember(filteredMovies, viewModel.genrePriority) {
-                            filteredMovies.groupBy { it.genre.ifBlank { "Каталог" } }
-                                .entries.sortedByDescending { viewModel.genrePriority[it.key] ?: 0 }
-                        }
-                        val listState = rememberLazyListState()
-
-                        val headerOffset = (if (recentlyAiredEpisode != null || continueWatching.isNotEmpty()) 1 else 0) + (if (continueWatching.isNotEmpty()) 1 else 0)
-                        val totalItems = headerOffset + grouped.size
-
-                        LaunchedEffect(listState, totalItems, selectedFilter) {
-                            snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index }
-                                .collect { lastVisibleIndex ->
-                                    // Под фильтром (не «Все») страницы backend не подгружаем: нужных карточек там нет,
-                                // а список всегда «близок к концу» — загрузка шла бы до последней страницы.
-                                if (selectedFilter == HomeContentFilter.ALL && lastVisibleIndex != null && lastVisibleIndex >= totalItems - 2) {
-                                        viewModel.loadMore()
-                                    }
-                                }
-                        }
-
-                        LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(ZenithDimens.paddingM), contentPadding = PaddingValues(top = ZenithDimens.paddingS, bottom = ZenithDimens.paddingM)) {
-                            if (continueWatching.isNotEmpty() || recentlyAiredEpisode != null) {
-                                item(key = "info_strip") {
-                                    HomeInfoStrip(
-                                        continueWatching = continueWatching.firstOrNull(),
-                                        recentlyAired = recentlyAiredEpisode,
-                                        onContinueClick = { navController.navigate("detail/$it") },
-                                        onNewEpisodeClick = { seriesId -> navController.navigate("series/$seriesId") },
-                                        modifier = Modifier.padding(horizontal = ZenithDimens.paddingM)
-                                    )
-                                }
-                            }
-                            if (continueWatching.isNotEmpty()) {
-                                item(key = "continue_watching") {
-                                    PhoneContinueWatchingRow(entries = continueWatching, onClick = { navController.navigate("detail/$it") })
-                                }
-                            }
-                            grouped.forEach { (genre, movies) ->
-                                item(key = genre) {
-                                    PhoneCatalogRow(
-                                        title = genre, movies = movies, onMovieClick = { navController.navigate("detail/$it") },
-                                        resolvedPosters = viewModel.resolvedPosters,
-                                        onResolvePoster = { movie, widthPx -> viewModel.resolvePosterIfNeeded(movie, widthPx) },
-                                        isPlaylistRow = movies.firstOrNull()?.isPlaylistSourced == true
-                                    )
-                                }
-                            }
-                            if (state.isLoadingMore) {
-                                item(key = "loading_more") {
-                                    Box(Modifier.fillMaxWidth().padding(ZenithDimens.paddingM), Alignment.Center) { CircularProgressIndicator() }
-                                }
-                            }
-                        }
-                    }
+                if (showSpinner) item(key = "spinner") {
+                    Box(Modifier.fillMaxWidth().padding(ZenithDimens.paddingM), Alignment.Center) { CircularProgressIndicator() }
                 }
             }
         }
     }
+
+    if (showSections) SectionsDialog(
+        streaming = remember(showSections) { feedVm.streamingTiles() },
+        onDismiss = { showSections = false },
+        onMovies = { filterIdx = HomeFilters.indexOf(HomeContentFilter.MOVIES); showSections = false },
+        onSeries = { filterIdx = HomeFilters.indexOf(HomeContentFilter.SERIES); showSections = false },
+        onKids = { feedVm.setMode(FeedMode.KIDS); showSections = false },
+        onStreaming = { c -> showSections = false; navController.navigate(categoryRoute(c)) }
+    )
+    if (showSettings) FeedSettingsDialog(feedVm, onDismiss = { changed ->
+        showSettings = false
+        if (changed) feedVm.reload()
+    })
 }
 
 @Composable

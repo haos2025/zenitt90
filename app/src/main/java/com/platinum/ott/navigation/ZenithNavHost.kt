@@ -111,7 +111,8 @@ fun ZenithNavHost(startDestination: String, isTV: Boolean, modifier: Modifier = 
                     onBackPressed = { navController.popBackStack() },
                     onPlayChannel = { navController.navigate("player/$it") },
                     onAddSourceClick = { navController.navigate("add_source") },
-                    onOpenSources = { navController.navigate("sources") }
+                    onOpenSources = { navController.navigate("sources") },
+                    onOpenEpg = { navController.navigate("epg_grid") }
                 )
             }
             else PhoneWithBottomBar(navController) {
@@ -149,9 +150,11 @@ fun ZenithNavHost(startDestination: String, isTV: Boolean, modifier: Modifier = 
         // играет вкладка-фильтр внутри ленты (см. HomeScreen.kt).
         composable("home") { if (isTV) HomeScreen(navController = navController, onMovieClick = { navController.navigate("detail/$it") }) else PhoneHomeScreen(navController) }
         // Лента подборок на TMDB (как плагин SURS для Lampa): ряды, плитки стримингов/жанров/студий.
+        // Отдельной ленты больше нет — она стала главной. Маршрут оставлен как перенаправление (старые ссылки/ярлыки).
         composable("feed") {
-            if (isTV) TvWithSidebar(navController) { FeedScreen(navController, isTv = true) }
-            else PhoneWithBottomBar(navController) { FeedScreen(navController, isTv = false) }
+            androidx.compose.runtime.LaunchedEffect(Unit) {
+                navController.navigate("home") { popUpTo("feed") { inclusive = true }; launchSingleTop = true }
+            }
         }
         composable(
             "feed_category?title={title}&types={types}&filter={filter}&votes={votes}",

@@ -17,6 +17,10 @@ class SeriesTrackerUseCase(private val dao: SeriesScheduleDao, private val tmdb:
     fun getRecentlyAired(windowMs: Long = TimeUnit.DAYS.toMillis(3)): Flow<SeriesScheduleEntity?> =
         dao.getMostRecentlyAired(since = System.currentTimeMillis() - windowMs)
 
+    /** Эпизоды для ряда на главной: вышедшие за последние [pastMs] и все предстоящие. */
+    fun getEpisodeWindow(pastMs: Long = TimeUnit.DAYS.toMillis(7)): Flow<List<SeriesScheduleEntity>> =
+        dao.getSince(System.currentTimeMillis() - pastMs)
+
     // Раньше это был placeholder ("val resp = TmdbApiService::class // placeholder"),
     // ничего не делавший. Возвращает обновлённую запись ТОЛЬКО если дата
     // следующей серии реально изменилась по сравнению с уже сохранённой —

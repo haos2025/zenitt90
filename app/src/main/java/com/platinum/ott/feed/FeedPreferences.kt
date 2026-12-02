@@ -16,7 +16,7 @@ class FeedPreferences(context: Context) {
 
     /** Порог числа голосов (отсекает случайно завышенные оценки). */
     var minVotes: Int
-        get() = prefs.getInt("min_votes", 10)
+        get() = prefs.getInt("min_votes", 25)
         set(v) { prefs.edit().putInt("min_votes", v).apply() }
 
     /** Оставлять только карточки с названием или описанием на кириллице. */
@@ -33,6 +33,16 @@ class FeedPreferences(context: Context) {
     var excludeAsian: Int
         get() = prefs.getInt("exclude_asian", 1)
         set(v) { prefs.edit().putInt("exclude_asian", v).apply() }
+
+    /** Не показывать корейские и индийские фильмы и сериалы. */
+    var noKoreanIndian: Boolean
+        get() = prefs.getBoolean("no_ko_in", true)
+        set(v) { prefs.edit().putBoolean("no_ko_in", v).apply() }
+
+    /** Не показывать малоизвестное (низкая популярность в TMDB). Российское не режется. */
+    var hideObscure: Boolean
+        get() = prefs.getBoolean("hide_obscure", true)
+        set(v) { prefs.edit().putBoolean("hide_obscure", v).apply() }
 
     var startOnFeed: Boolean
         get() = prefs.getBoolean("start_on_feed", false)

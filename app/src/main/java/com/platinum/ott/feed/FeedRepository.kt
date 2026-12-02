@@ -113,7 +113,7 @@ class FeedRepository(
 
     private class Sort(val id: String, val title: String, val extra: String = "")
     private class Region(val country: String, val title: String, val ruTitles: Boolean = false)
-    private class RowReq(val url: String, val title: String, val cyr: Boolean = true, val filter: ((List<FeedDto>) -> List<FeedDto>)? = null)
+    private class RowReq(val url: String, val title: String, val cyr: Boolean = true, val filter: ((List<FeedDto>) -> List<FeedDto>)? = null, val keepKorean: Boolean = false)
 
     private val sorts = listOf(
         Sort("vote_count.desc", "Много голосов"), Sort("vote_average.desc", "Высокий рейтинг"),
@@ -191,6 +191,25 @@ class FeedRepository(
     private fun filterCyr(list: List<FeedDto>): List<FeedDto> =
         if (!prefs.cyrillicOnly) list else list.filter { hasCyr(it.title) || hasCyr(it.name) || hasCyr(it.overview) }
 
+    private val asianLang = setOf("ko", "hi", "ta", "te", "ml", "kn", "bn", "mr", "pa", "gu", "ur")
+    private val asianCountry = setOf("KR", "IN")
+
+    /** Общий фильтр качества: без корейского/индийского и без малоизвестного (российское не режется). */
+    private fun quality(list: List<FeedDto>, keepKorean: Boolean = false): List<FeedDto> {
+        val noAsian = prefs.noKoreanIndian
+        val obscure = prefs.hideObscure
+        if (!noAsian && !obscure) return list
+        return list.filter { d ->
+            val lang = d.original_language.orEmpty()
+            val countries = d.origin_country.orEmpty()
+            val russian = lang == "ru" || "RU" in countries
+            val blocked = noAsian &&
+                ((lang in asianLang && !(keepKorean && lang == "ko")) || countries.any { it in asianCountry && !(keepKorean && it == "KR") })
+            val obscureItem = obscure && !russian && (d.popularity ?: Double.MAX_VALUE) < 5.0
+            !blocked && !obscureItem
+        }
+    }
+
     private fun yearOf(date: String?): Int = date?.takeIf { it.length >= 4 }?.substring(0, 4)?.toIntOrNull() ?: 0
 
     private fun FeedDto.toItem(isTv: Boolean): FeedItem? {
@@ -217,9 +236,70 @@ class FeedRepository(
         val json = getList(req.url) ?: return null
         var list = json.results.orEmpty()
         if (req.cyr) list = filterCyr(list)
+        list = quality(list, req.keepKorean)
         req.filter?.let { list = it(list) }
         val items = mapList(list, defaultTv)
-        return if (items.size >= 3) FeedEntry.Row(id, req.title, items) else null
+        return if (items.size >= 3) FeedEntry.Row(id, req.title, items, more = moreCategory(req.url, req.title)) else null
+    }
+
+    /** Из адреса discover-запроса ряда берёт условия «with_…» — по ним строится страница «Ещё». */
+    private fun moreCategory(url: String, title: String): FeedCategory? {
+        val path = url.substringBefore('?')
+        if (!path.startsWith("discover/")) return null
+        val type = path.removePrefix("discover/")
+        if (type != "movie" && type != "tv") return null
+        val keep = listOf("with_genres=", "with_networks=", "with_companies=", "with_origin_country=", "with_keywords=")
+        val params = url.substringAfter('?', "").split('&').filter { p -> keep.any { p.startsWith(it) } }
+        if (params.isEmpty()) return null
+        return FeedCategory(title, listOf(type), params.joinToString("&"))
+    }
+
+    // ------------------------------------------------------------------ ряды главной: «Для вас», «Огонь!», «Топ 100»
+
+    /** «Для вас»: рекомендации TMDB к последним просмотренным/избранным названиям (по кругу от каждого названия). */
+    fun forYouSpec(titles: List<String>): FeedSpec = FeedSpec("for_you") {
+        val seedKeys = HashSet<String>()
+        val lists = ArrayList<List<FeedItem>>()
+        for (t in titles.take(6)) {
+            val hit = getList("search/multi?query=${enc(t)}", 24L * 3600_000)?.results.orEmpty()
+                .firstOrNull { it.media_type == "movie" || it.media_type == "tv" } ?: continue
+            val isTv = hit.media_type == "tv"
+            seedKeys.add((if (isTv) "tv" else "movie") + "_" + hit.id)
+            val rec = getList("${if (isTv) "tv" else "movie"}/${hit.id}/recommendations", 24L * 3600_000)?.results.orEmpty()
+            lists.add(mapList(quality(rec), isTv))
+        }
+        val out = ArrayList<FeedItem>()
+        val seen = HashSet<String>()
+        var i = 0
+        while (out.size < 30 && lists.any { i < it.size }) {
+            for (l in lists) {
+                val x = l.getOrNull(i) ?: continue
+                if (x.key !in seedKeys && seen.add(x.key)) out.add(x)
+            }
+            i++
+        }
+        if (out.size >= 3) FeedEntry.Row("for_you", "Для вас", out) else null
+    }
+
+    /** «Огонь!»: самое популярное за сегодня (фильмы и сериалы вместе). */
+    fun fireSpec(): FeedSpec = FeedSpec("fire") {
+        val list = quality(getList("trending/all/day", 3L * 3600_000)?.results.orEmpty())
+            .filter { it.media_type == "movie" || it.media_type == "tv" }
+        val items = mapList(list, false)
+        if (items.size >= 3) FeedEntry.Row("fire", "\uD83D\uDD25 Огонь!", items) else null
+    }
+
+    /** «Топ 100»: пять страниц top_rated одним рядом; «Ещё» открывает страницу каталога. */
+    fun top100Spec(type: String): FeedSpec = FeedSpec("top100_$type") {
+        val isTv = type == "tv"
+        val all = ArrayList<FeedItem>()
+        for (p in 1..5) {
+            val json = getList("$type/top_rated?page=$p", 24L * 3600_000) ?: continue
+            all += mapList(quality(json.results.orEmpty()), isTv)
+        }
+        val items = all.distinctBy { it.key }.take(100)
+        val title = "Топ 100 · " + if (isTv) "сериалы" else "фильмы"
+        if (items.size >= 3) FeedEntry.Row("top100_$type", title, items, more = FeedCategory(title, listOf(type), "", if (isTv) 300 else 1000)) else null
     }
 
     private fun rowSpec(id: String, defaultTv: Boolean, build: () -> RowReq) = FeedSpec(id) { loadRow(id, defaultTv, build()) }
@@ -229,7 +309,7 @@ class FeedRepository(
         val all = ArrayList<FeedItem>()
         for ((url, isTv) in reqs) {
             val json = getList(url) ?: continue
-            val list = filterCyr(json.results.orEmpty()).filter { (it.vote_average ?: 0.0) >= minRating }
+            val list = quality(filterCyr(json.results.orEmpty())).filter { (it.vote_average ?: 0.0) >= minRating }
             all += mapList(list, isTv)
         }
         val items = all.distinctBy { it.key }.sortedByDescending { it.rating }
@@ -238,7 +318,7 @@ class FeedRepository(
 
     private fun trendingSpec(type: String): FeedSpec = FeedSpec("trend_$type") {
         val json = getList("trending/$type/week")
-        val list = json?.results.orEmpty().filter {
+        val list = quality(json?.results.orEmpty()).filter {
             if (type == "movie") (it.original_language ?: "") !in forbiddenLang
             else it.origin_country.orEmpty().none { c -> c in forbiddenCountry }
         }
@@ -292,7 +372,7 @@ class FeedRepository(
                 else -> seen.add(key)
             }
         }
-        list = filterCyr(list).sortedByDescending { it.release_date ?: it.first_air_date ?: "" }
+        list = quality(filterCyr(list), keepKorean = false).sortedByDescending { it.release_date ?: it.first_air_date ?: "" }
         val items = mapList(list, false).take(20)
         return if (items.size >= (if (russianOnly) 4 else 6)) FeedEntry.Row(id, name, items, personId) else null
     }
@@ -438,7 +518,7 @@ class FeedRepository(
                     var url = "discover/tv?with_genres=${genre.id}&sort_by=${sort.id}"
                     if (region != null) url += "&with_origin_country=${region.country}"
                     url += sort.extra
-                    RowReq(userAll(url), join(sort.title, region?.title, "сериалы", "(${genre.title})"), cyr = region?.ruTitles != true)
+                    RowReq(userAll(url), join(sort.title, region?.title, "сериалы", "(${genre.title})"), cyr = region?.ruTitles != true, keepKorean = region === regionKor)
                 }
             }
         }
@@ -634,7 +714,7 @@ class FeedRepository(
 
     suspend fun categoryPage(category: FeedCategory, type: String, sortKey: String, page: Int): FeedPage? {
         val json = getList(sortUrl(type, category.filter, sortKey, category.ratingVotes) + "&page=$page") ?: return null
-        return FeedPage(mapList(json.results.orEmpty(), type == "tv"), (json.total_pages ?: 1).coerceIn(1, 500))
+        return FeedPage(mapList(quality(json.results.orEmpty()), type == "tv"), (json.total_pages ?: 1).coerceIn(1, 500))
     }
 
     /** Адрес логотипа сети/студии. Пустая строка в кеше — логотипа нет, рисуем название. */

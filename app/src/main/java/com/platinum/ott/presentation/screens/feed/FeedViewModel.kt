@@ -10,6 +10,8 @@ import com.platinum.ott.feed.FeedItem
 import com.platinum.ott.feed.FeedMode
 import com.platinum.ott.feed.FeedSort
 import com.platinum.ott.feed.FeedSpec
+import com.platinum.ott.feed.FeedTile
+import com.platinum.ott.feed.TileKind
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -18,6 +20,10 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import androidx.compose.runtime.mutableStateMapOf
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -54,6 +60,15 @@ class FeedViewModel @Inject constructor(private val graph: SessionGraph) : ViewM
         reload()
     }
 
+    /** Единая главная: первый заход всегда начинает с режима «Основная»; повторный заход (возврат с экрана фильма) ничего не перегружает. */
+    fun startHome() {
+        if (started) return
+        started = true
+        prefs.mode = FeedMode.MAIN
+        _mode.value = FeedMode.MAIN
+        reload()
+    }
+
     fun setMode(m: FeedMode) {
         if (m == _mode.value && _entries.value.isNotEmpty()) return
         prefs.mode = m
@@ -73,9 +88,37 @@ class FeedViewModel @Inject constructor(private val graph: SessionGraph) : ViewM
             try {
                 repo.refreshConfigIfConnected()
                 queue.addAll(repo.buildQueue(_mode.value))
+                if (_mode.value == FeedMode.MAIN) insertHomeRows()
             } catch (e: CancellationException) { throw e } catch (_: Exception) { }
             loadPortions(minRows = 4)
             _loading.value = false
+        }
+    }
+
+    /** Заголовки последних просмотренных и избранных — основа ряда «Для вас». */
+    private suspend fun seedTitles(): List<String> {
+        val hist = try { graph.watchHistoryUseCase.getRecentDeduped(8).first() } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
+        val fav = try { graph.favoritesUseCase.getAllFavorites().first() } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
+        return (hist.map { it.title } + fav.map { it.title })
+            .map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.take(6)
+    }
+
+    /** Ряды единой главной поверх обычной ленты: «Для вас», «Огонь!», «Топ 100» (в ритме SURS). */
+    private suspend fun insertHomeRows() {
+        val seeds = seedTitles()
+        // Вставляем с конца к началу, чтобы индексы не сдвигали друг друга.
+        queue.add(minOf(14, queue.size), repo.top100Spec("tv"))
+        queue.add(minOf(9, queue.size), repo.top100Spec("movie"))
+        queue.add(minOf(5, queue.size), repo.fireSpec())
+        if (seeds.isNotEmpty()) queue.add(minOf(3, queue.size), repo.forYouSpec(seeds))
+    }
+
+    /** Плитки стриминговых сервисов для раздела «Стриминги» на главной. */
+    fun streamingTiles(): List<FeedTile> {
+        val cfg = repo.config
+        return (cfg.tilesGlobal + cfg.tilesRus).map { s ->
+            FeedTile("st_${s.id}", s.title, TileKind.STREAMING, "network", s.id, false, false,
+                FeedCategory(s.title, listOf("tv"), "with_networks=${s.id}", 50))
         }
     }
 
@@ -113,13 +156,41 @@ class FeedViewModel @Inject constructor(private val graph: SessionGraph) : ViewM
         }
     }
 
-    /** Нажатие на карточку: ищем в каталоге по названию и году; нет — карточка из TMDB. */
-    suspend fun resolve(item: FeedItem): String? {
+    /**
+     * Наличие карточки TMDB в каталоге: ключ — [FeedItem.key], значение — id в каталоге или "" (проверено, в каталоге нет).
+     * Нет ключа — ещё не проверяли. Состояние Compose: карточка перерисовывается сама, когда ответ готов.
+     */
+    val catalog = mutableStateMapOf<String, String>()
+    private val checking = HashSet<String>()
+    private val checkLimiter = Semaphore(3)
+
+    /** Лениво проверяет одну карточку (зовётся, когда она попала в видимую область ряда); повторно не спрашивает. */
+    fun checkCatalog(item: FeedItem) {
+        if (catalog.containsKey(item.key) || !checking.add(item.key)) return
+        viewModelScope.launch {
+            try {
+                val r = checkLimiter.withPermit { lookup(item) }
+                if (r != null) catalog[item.key] = r
+            } finally { checking.remove(item.key) }
+        }
+    }
+
+    /** id в каталоге / "" — в каталоге нет / null — не удалось узнать (сеть, нет года): ничего не запоминаем. */
+    private suspend fun lookup(item: FeedItem): String? {
+        if (item.year <= 0) return null
         val results = try { graph.searchMoviesUseCase.execute(item.title).getOrNull() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
             ?: return null
-        if (item.year <= 0) return null
         return results.firstOrNull { it.year == item.year }?.id
             ?: results.firstOrNull { kotlin.math.abs(it.year - item.year) <= 1 }?.id
+            ?: ""
+    }
+
+    /** Нажатие на карточку: id из каталога (по названию и году) или null — тогда открывается карточка TMDB без «Смотреть». */
+    suspend fun resolve(item: FeedItem): String? {
+        catalog[item.key]?.let { return it.ifEmpty { null } }
+        val r = lookup(item)
+        if (r != null) catalog[item.key] = r
+        return r?.ifEmpty { null }
     }
 
     suspend fun logoUrl(kind: String, id: Int): String? = repo.logoUrl(kind, id)

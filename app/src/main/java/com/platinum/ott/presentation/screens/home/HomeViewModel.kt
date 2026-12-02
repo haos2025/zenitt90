@@ -52,6 +52,11 @@ class HomeViewModel @Inject constructor(
         seriesTrackerUseCase.getRecentlyAired()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
+    // Ряд «Выходы эпизодов» единой главной: расписание из локальной таблицы (серии избранных сериалов).
+    val episodeSchedule: StateFlow<List<com.platinum.ott.data.local.entity.SeriesScheduleEntity>> =
+        seriesTrackerUseCase.getEpisodeWindow()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     // Решение 3 — персонализация по жанрам без ML: простой счётчик, какие
     // жанры чаще встречаются в истории просмотра/избранном пользователя,
     // такие жанровые ряды идут выше остальных (см. сортировку grouped в

@@ -103,7 +103,6 @@ private enum class SidebarItem(
     val icon: ImageVector,
 ) {
     HOME("home", "Главная", Icons.Default.Home),
-    FEED("feed", "Лента", Icons.Default.Explore),
     SEARCH("search", "Поиск", Icons.Default.Search),
     CHANNELS("channels", "Каналы", Icons.Default.Tv),
     EPG("epg_grid", "Телепрограмма", Icons.Default.CalendarMonth),

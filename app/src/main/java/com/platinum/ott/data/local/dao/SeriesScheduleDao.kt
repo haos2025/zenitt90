@@ -19,6 +19,9 @@ interface SeriesScheduleDao {
     // обязана исчезать так же быстро, как push-уведомление.
     @Query("SELECT * FROM series_schedule WHERE nextEpisodeDate <= :now AND nextEpisodeDate > :since ORDER BY nextEpisodeDate DESC LIMIT 1")
     fun getMostRecentlyAired(now: Long = System.currentTimeMillis(), since: Long): Flow<SeriesScheduleEntity?>
+    // Для ряда «Выходы эпизодов» на главной: недавно вышедшие (от since) и все будущие, по возрастанию даты.
+    @Query("SELECT * FROM series_schedule WHERE nextEpisodeDate > :since ORDER BY nextEpisodeDate ASC")
+    fun getSince(since: Long): Flow<List<SeriesScheduleEntity>>
     @Query("SELECT * FROM series_schedule WHERE seriesId = :seriesId LIMIT 1")
     suspend fun getBySeriesId(seriesId: String): SeriesScheduleEntity?
 }
