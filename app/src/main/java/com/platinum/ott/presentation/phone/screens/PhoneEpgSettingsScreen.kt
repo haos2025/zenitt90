@@ -21,6 +21,8 @@ import com.platinum.ott.presentation.screens.epg.EpgSettingsViewModel
 import com.platinum.ott.presentation.screens.epg.epgAdvice
 import com.platinum.ott.presentation.screens.epg.epgHeadline
 import com.platinum.ott.presentation.screens.epg.epgSummary
+import com.platinum.ott.presentation.screens.epg.HINT_POLICY
+import com.platinum.ott.presentation.screens.epg.onOff
 import com.platinum.ott.ui.theme.ZenithShapeMedium
 
 /** Телефон: «Настройки → Телепрограмма (EPG)» — тот же статус и журнал, что на ТВ. */
@@ -64,6 +66,10 @@ fun PhoneEpgSettingsScreen(
                 modifier = Modifier.fillMaxWidth().height(48.dp),
                 shape = ZenithShapeMedium
             ) { Text("Свой адрес XMLTV") }
+            OutlinedButton(onClick = { viewModel.toggleAutoHide() }, modifier = Modifier.fillMaxWidth().height(48.dp), shape = ZenithShapeMedium) { Text("Скрывать нерусские каналы: ${onOff(viewModel.autoHideForeign)}") }
+            OutlinedButton(onClick = { viewModel.toggleKeepNeighbors() }, modifier = Modifier.fillMaxWidth().height(48.dp), shape = ZenithShapeMedium) { Text("Оставлять КЗ / Беларусь / Киргизия: ${onOff(viewModel.keepNeighbors)}") }
+            OutlinedButton(onClick = { viewModel.toggleSkipEpg() }, modifier = Modifier.fillMaxWidth().height(48.dp), shape = ZenithShapeMedium) { Text("Не грузить EPG лишним каналам: ${onOff(viewModel.skipEpgExtras)}") }
+            Text(HINT_POLICY, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
             Text(epgHeadline(status), style = MaterialTheme.typography.titleMedium)
             epgSummary(status)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
 

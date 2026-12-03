@@ -44,6 +44,9 @@ class ChannelHealthChecker(
     private val channelStreamDao: ChannelStreamDao,
     private val hiddenStore: HiddenChannelsStore
 ) {
+    /** Автоскрытие нерусских; задаётся в SessionGraph. */
+    @Volatile var policy: ChannelPolicy? = null
+
     // retryOnConnectionFailure(true) — тот же аргумент, что уже применён
     // для mediaHttpClient в PlayerViewModel.kt (архивная нестабильность
     // некоторых IPTV-хостов, не только archive.org).
@@ -62,7 +65,8 @@ class ChannelHealthChecker(
      * коммит ChannelsViewModel).
      */
     suspend fun checkSubscribedChannels() = withContext(Dispatchers.IO) {
-        val subscribed = channelDao.getSubscribed().filter { hiddenStore.isVisible(it.id, it.category) }
+        // Автоскрытые нерусские каналы не проверяем — их всё равно никто не видит.
+        val subscribed = channelDao.getSubscribed().filter { hiddenStore.isVisible(it.id, it.category) && policy?.isAutoHidden(it.id, it.canonicalName, it.category) != true }
         val due = subscribed
             .flatMap { channelStreamDao.getByChannelId(it.id) }
             .filter { isDue(it) }

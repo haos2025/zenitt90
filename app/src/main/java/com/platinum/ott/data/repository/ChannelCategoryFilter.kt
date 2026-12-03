@@ -10,6 +10,8 @@ package com.platinum.ott.data.repository
 object ChannelCategoryFilter {
     const val ALL = "__all__"
     const val FAV = "__fav__"
+    /** Умная категория: 18+, мода, блогеры и подобное (определяется автоматически, см. ChannelPolicy). */
+    const val SPECIAL = "__special__"
     const val NO_CATEGORY = "Без категории"
 
     const val PREFS_PHONE = "phone_channels"
@@ -23,6 +25,7 @@ object ChannelCategoryFilter {
     fun matches(raw: String, favorites: Set<String>, ch: ChannelUiItem): Boolean = when (raw) {
         ALL -> true
         FAV -> ch.id in favorites
+        SPECIAL -> ch.isSpecial && !ch.isHidden
         else -> categoryOf(ch) == raw
     }
 
@@ -32,6 +35,7 @@ object ChannelCategoryFilter {
     fun label(raw: String): String = when (raw) {
         ALL -> "Все каналы"
         FAV -> "★ Избранные"
+        SPECIAL -> "Особые"
         else -> raw
     }
 
@@ -60,6 +64,7 @@ object ChannelCategoryFilter {
     fun resolve(raw: String, categories: List<CategoryInfo>, allowFav: Boolean = true): String = when {
         raw == ALL -> ALL
         raw == FAV -> if (allowFav) FAV else ALL
+        raw == SPECIAL -> if (allowFav) SPECIAL else ALL
         categories.any { it.name == raw } -> raw
         else -> ALL
     }

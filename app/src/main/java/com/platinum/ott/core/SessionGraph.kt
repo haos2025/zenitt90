@@ -61,6 +61,7 @@ class SessionGraph @Inject constructor(
     lateinit var channelMatchingRepository: ChannelMatchingRepository; private set
     // Скрытые каналы и категории (заменили подписки на каналы) — см. HiddenChannelsStore.
     lateinit var hiddenChannelsStore: HiddenChannelsStore; private set
+    lateinit var channelPolicy: ChannelPolicy; private set
     lateinit var parentalControl: ParentalControl; private set
     // Ручные правки каналов (категория, номер, порядок категорий), которые обновление источника не затирает.
     lateinit var channelUserEditsStore: ChannelUserEditsStore; private set
@@ -138,7 +139,11 @@ class SessionGraph @Inject constructor(
         hiddenChannelsStore.parental = parentalControl
         channelMatchingRepository = ChannelMatchingRepository(database.channelDao(), database.channelStreamDao(), channelUserEditsStore, database.favoritesDao(), database.watchHistoryDao(), hiddenChannelsStore)
         channelRepository = ChannelRepository(database.channelDao(), database.channelStreamDao(), hiddenChannelsStore, channelUserEditsStore)
+        channelPolicy = ChannelPolicy(appContext, hiddenChannelsStore)
+        channelRepository.policy = channelPolicy
+        channelMatchingRepository.policy = channelPolicy
         channelHealthChecker = ChannelHealthChecker(database.channelDao(), database.channelStreamDao(), hiddenChannelsStore)
+        channelHealthChecker.policy = channelPolicy
         epgProgramRepository = EpgProgramRepository(database.epgProgramDao())
         playlistSourceRepository = PlaylistSourceRepository(appContext, authPreferences, database.playlistSourceDao(), database.playlistMovieDao(), okHttpClient, channelMatchingRepository, epgProgramRepository)
         // Синхронно (runBlocking) и до создания playlistRepository — иначе

@@ -78,6 +78,9 @@ class HiddenChannelsStore(context: Context) {
     /** Принимал ли пользователь решение по категории (скрыл или потом показал) — тогда автоскрытие её не трогает. */
     fun hasCategoryDecision(category: String?): Boolean = synchronized(lock) { categories.containsKey(categoryKey(category)) }
 
+    /** Принимал ли пользователь решение по каналу (скрыл или потом показал) — тогда автоскрытие его не трогает. */
+    fun hasChannelDecision(channelId: String): Boolean = synchronized(lock) { channels.containsKey(channelId) }
+
     /** Названия скрытых категорий (для списка «Скрытые категории»). */
     fun hiddenCategoryNames(): List<String> = synchronized(lock) {
         categories.values.filter { it.hidden }.map { it.name }.sortedBy { it.lowercase() }

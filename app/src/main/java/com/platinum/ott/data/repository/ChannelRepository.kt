@@ -61,7 +61,9 @@ data class ChannelUiItem(
     // что и в списке "Каналы" (см. комментарий у поля в ChannelEntity.kt).
     val channelNumber: Int,
     // Метки качества вариантов канала («HD», «FHD», «4K»…), лучшие по умолчанию — первыми; для значка в списке.
-    val qualities: List<String> = emptyList()
+    val qualities: List<String> = emptyList(),
+    // Умная категория «Особые»: 18+, мода, блогеры и подобное (см. ChannelPolicy).
+    val isSpecial: Boolean = false
 ) {
     val isVisible: Boolean get() = !isHidden && !categoryHidden
 }
@@ -73,9 +75,12 @@ class ChannelRepository(
     // Ручные правки (категория, номер, порядок категорий) — не затираются обновлением источника.
     private val userEdits: ChannelUserEditsStore? = null
 ) {
+    /** Автоскрытие нерусских каналов и «Особые»; задаётся в SessionGraph. */
+    @Volatile var policy: ChannelPolicy? = null
+
     // Все каналы, которые не скрыты (ни сами, ни категорией). Подписок на каналы нет, поэтому в базе
     // isSubscribed у всех = 1 — «видимость» целиком определяется HiddenChannelsStore.
-    private suspend fun visibleEntities() = channelDao.getSubscribed().filter { hiddenStore.isVisible(it.id, it.category) }
+    private suspend fun visibleEntities() = channelDao.getSubscribed().filter { hiddenStore.isVisible(it.id, it.category) && policy?.isAutoHidden(it.id, it.canonicalName, it.category) != true }
 
     suspend fun getAll(): List<ChannelUiItem> = withContext(Dispatchers.IO) {
         toUiItems(channelDao.getAll().filterNot { hiddenStore.isParentalLocked(it.category) })
@@ -108,7 +113,7 @@ class ChannelRepository(
                 logo = cleanChannelLogo(channel.logo),
                 category = channel.category,
                 regionHint = channel.regionHint,
-                isHidden = hiddenStore.isChannelHidden(channel.id),
+                isHidden = hiddenStore.isChannelHidden(channel.id) || policy?.isAutoHidden(channel.id, channel.canonicalName, channel.category) == true,
                 categoryHidden = hiddenStore.isCategoryHidden(channel.category),
                 isMergeCandidate = channel.tvgId == null,
                 streamCount = streams.size,
@@ -120,7 +125,8 @@ class ChannelRepository(
                 catchupDaysAvailable = streams.maxOfOrNull { it.catchupDays } ?: 0,
                 channelNumber = channel.sortOrder,
                 qualities = streams.map { ChannelNameParts.parse(it.rawTitle.orEmpty()) }
-                    .sortedBy { it.qualityRank }.mapNotNull { it.qualityLabel }.distinct()
+                    .sortedBy { it.qualityRank }.mapNotNull { it.qualityLabel }.distinct(),
+                isSpecial = policy?.isSpecial(channel.canonicalName, channel.category) == true
             )
         }
     }

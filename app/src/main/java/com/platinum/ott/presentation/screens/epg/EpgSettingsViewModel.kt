@@ -2,6 +2,7 @@ package com.platinum.ott.presentation.screens.epg
 
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import com.platinum.ott.core.SessionGraph
@@ -26,10 +27,24 @@ class EpgSettingsViewModel @Inject constructor(
 
     fun refresh() = sessionGraph.playlistSourceRepository.startEpgRefresh()
 
+    // Политика каналов (ChannelPolicy): автоскрытие нерусских, страны СНГ, пропуск EPG для лишних каналов.
+    private val policy get() = sessionGraph.channelPolicy
+    var autoHideForeign by mutableStateOf(policy.autoHideForeign); private set
+    var keepNeighbors by mutableStateOf(policy.keepNeighbors); private set
+    var skipEpgExtras by mutableStateOf(policy.skipEpgExtras); private set
+    fun toggleAutoHide() { autoHideForeign = !autoHideForeign; policy.autoHideForeign = autoHideForeign }
+    fun toggleKeepNeighbors() { keepNeighbors = !keepNeighbors; policy.keepNeighbors = keepNeighbors }
+    fun toggleSkipEpg() { skipEpgExtras = !skipEpgExtras; policy.skipEpgExtras = skipEpgExtras }
+
     /** Свои адреса XMLTV (через пробел или запятую). */
     fun getCustomUrls(): String = sessionGraph.playlistSourceRepository.getCustomEpgUrls()
     fun setCustomUrls(value: String) = sessionGraph.playlistSourceRepository.setCustomEpgUrls(value)
 }
+
+internal fun onOff(v: Boolean) = if (v) "вкл" else "выкл"
+internal const val HINT_POLICY =
+    "Нерусские каналы скрываются автоматически; музыка, природа, мода, 18+ и блогеры остаются, каналы с русским названием или пометкой RU/Multi тоже. " +
+        "Скрытые и «безпрограммные» каналы (18+, мода, блогеры, природа, радио, 24/7, тестовые) не получают телепрограмму. Любой канал или категорию можно показать вручную."
 
 /** Ввод своих адресов программы (XMLTV): для плейлистов, где в шапке нет url-tvg. */
 @androidx.compose.runtime.Composable

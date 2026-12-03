@@ -95,6 +95,7 @@ import java.util.Locale
 private const val ALL_CATEGORY = "__all__"
 private const val FAV_CATEGORY = "__fav__"
 private const val RECENT_CATEGORY = "__recent__"
+private const val SPECIAL_CATEGORY = "__special__"
 private const val KEY_RECENT = "recent_ids"
 private const val RECENT_LIMIT = 20
 private const val PREFS = "tv_channels"
@@ -205,6 +206,8 @@ fun ChannelsBrowseScreen(
     // В обычном режиме — только видимые (не скрытые сами и не в скрытой категории); в «Править» — все,
     // скрытые приглушены и подписаны «скрыт».
     val subscribedChannels = remember(allChannels, editMode) { if (editMode) allChannels else allChannels.filter { it.isVisible } }
+    // Умная категория «Особые»: 18+, мода, блогеры и подобное (ChannelPolicy). Показывается и когда их основная категория скрыта.
+    val specialChannels = remember(allChannels) { allChannels.filter { it.isSpecial && !it.isHidden } }
     val isChecking by viewModel.isChecking.collectAsStateWithLifecycle()
 
     // Окна: показ меню и редакторов. Канал в редакторе хранится по id, чтобы после перемещения показывать свежие данные.
@@ -257,15 +260,16 @@ fun ChannelsBrowseScreen(
         selectedCategoryRaw == ALL_CATEGORY -> ALL_CATEGORY
         selectedCategoryRaw == FAV_CATEGORY -> FAV_CATEGORY
         selectedCategoryRaw == RECENT_CATEGORY -> RECENT_CATEGORY
+        selectedCategoryRaw == SPECIAL_CATEGORY && specialChannels.isNotEmpty() -> SPECIAL_CATEGORY
         categoryCounts.any { it.first == selectedCategoryRaw } -> selectedCategoryRaw
         else -> ALL_CATEGORY
     }
-    val visibleChannels = remember(subscribedChannels, selectedCategory, searchQuery, favorites, recents) {
+    val visibleChannels = remember(subscribedChannels, specialChannels, selectedCategory, searchQuery, favorites, recents) {
         val q = searchQuery.trim()
-        subscribedChannels
+        (if (selectedCategory == SPECIAL_CATEGORY) specialChannels else subscribedChannels)
             .filter {
                 when (selectedCategory) {
-                    ALL_CATEGORY -> true
+                    ALL_CATEGORY, SPECIAL_CATEGORY -> true
                     FAV_CATEGORY -> it.id in favorites
                     RECENT_CATEGORY -> it.id in recents
                     else -> categoryOf(it) == selectedCategory
@@ -290,7 +294,7 @@ fun ChannelsBrowseScreen(
     fun collapseCategories() {
         if (visibleChannels.isNotEmpty()) { firstRowRequester.safeRequestFocus(); categoriesVisible = false }
     }
-    val categoryTitle = when (selectedCategory) { ALL_CATEGORY -> "Все каналы"; FAV_CATEGORY -> "Избранное"; RECENT_CATEGORY -> "Недавние"; else -> selectedCategory }
+    val categoryTitle = when (selectedCategory) { ALL_CATEGORY -> "Все каналы"; FAV_CATEGORY -> "Избранное"; RECENT_CATEGORY -> "Недавние"; SPECIAL_CATEGORY -> "Особые"; else -> selectedCategory }
     // Колонок в сетке каналов (та же формула, что у GridCells.Adaptive) — для шага «вверх/вниз» в режиме захвата.
     val chStyleNow = appearance.styleOf(CardSection.CHANNELS, true)
     val density = LocalDensity.current
@@ -445,6 +449,11 @@ fun ChannelsBrowseScreen(
                                         requester = if (selectedCategory == RECENT_CATEGORY) selectedCatRequester else null,
                                         onPick = { selectedCategoryRaw = RECENT_CATEGORY; focusOnCategory = true; if (it) collapseCategories() })
                                 }
+                                if (specialChannels.isNotEmpty()) item(key = "special") {
+                                    CategoryRow("Особые", specialChannels.size, selectedCategory == SPECIAL_CATEGORY, icon = Icons.Default.Favorite,
+                                        requester = if (selectedCategory == SPECIAL_CATEGORY) selectedCatRequester else null,
+                                        onPick = { selectedCategoryRaw = SPECIAL_CATEGORY; focusOnCategory = true; if (it) collapseCategories() })
+                                }
                                 gridItems(categoryCounts, key = { "c_" + it.first }) { (category, count, hidden) ->
                                     // Долгое OK — редактор категории; в «Править» его открывает и обычное OK.
                                     CategoryRow(
@@ -466,6 +475,7 @@ fun ChannelsBrowseScreen(
                             add(Triple(ALL_CATEGORY, Icons.Default.Apps, "Все каналы"))
                             add(Triple(FAV_CATEGORY, Icons.Default.Star, "Избранное"))
                             add(Triple(RECENT_CATEGORY, Icons.Default.History, "Недавние"))
+                            if (specialChannels.isNotEmpty()) add(Triple(SPECIAL_CATEGORY, Icons.Default.Favorite, "Особые"))
                             categoryCounts.forEach { add(Triple(it.first, categoryIcon(it.first), it.first)) }
                         }
                         Column(

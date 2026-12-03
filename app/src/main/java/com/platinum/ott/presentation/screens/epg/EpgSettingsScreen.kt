@@ -70,6 +70,13 @@ fun EpgSettingsScreen(viewModel: EpgSettingsViewModel = hiltViewModel()) {
                 if (status.running) CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
             }
 
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(scale = ButtonDefaults.scale(focusedScale = 1f), onClick = { viewModel.toggleAutoHide() }) { Text("Скрывать нерусские: ${onOff(viewModel.autoHideForeign)}") }
+                Button(scale = ButtonDefaults.scale(focusedScale = 1f), onClick = { viewModel.toggleKeepNeighbors() }) { Text("Оставлять КЗ/БР/КГ: ${onOff(viewModel.keepNeighbors)}") }
+                Button(scale = ButtonDefaults.scale(focusedScale = 1f), onClick = { viewModel.toggleSkipEpg() }) { Text("Без EPG лишним: ${onOff(viewModel.skipEpgExtras)}") }
+            }
+            Text(HINT_POLICY, style = MaterialTheme.typography.bodySmall, color = ZenithOnSurface.copy(alpha = 0.6f))
+
             Text(epgHeadline(status), style = MaterialTheme.typography.titleMedium, color = ZenithOnSurface)
             epgSummary(status)?.let {
                 Text(it, style = MaterialTheme.typography.bodyMedium, color = ZenithOnSurface.copy(alpha = 0.8f))

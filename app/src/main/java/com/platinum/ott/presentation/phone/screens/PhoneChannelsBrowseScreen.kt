@@ -107,6 +107,8 @@ fun PhoneChannelsBrowseScreen(
     var editMode by rememberSaveable { mutableStateOf(initialEdit || focusChannelId != null) }
     // Обычный режим — только видимые каналы; «Править» — все, скрытые приглушены.
     val subscribedChannels = remember(allChannels, editMode) { if (editMode) allChannels else allChannels.filter { it.isVisible } }
+    // Умная категория «Особые»: 18+, мода, блогеры и подобное; показывается и когда их основная категория скрыта.
+    val specialChannels = remember(allChannels) { allChannels.filter { it.isSpecial && !it.isHidden } }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var searchActive by rememberSaveable { mutableStateOf(false) }
     // Выбранная категория запоминается — после просмотра канала экран возвращается в неё; она же — категория
@@ -117,8 +119,9 @@ fun PhoneChannelsBrowseScreen(
     val categories = remember(subscribedChannels, categoryOrder) { ChannelCategoryFilter.categoriesOf(subscribedChannels, categoryOrder) }
     // Запомненная категория могла исчезнуть — тогда «Все»; запись не затираем. «Избранные» в режиме правки не показываются.
     val selectedCategory = ChannelCategoryFilter.resolve(selectedCategoryRaw, categories, allowFav = !editMode)
-    val visibleChannels = remember(subscribedChannels, selectedCategory, searchQuery, favorites) {
-        subscribedChannels
+        .let { if (it == ChannelCategoryFilter.SPECIAL && specialChannels.isEmpty()) ChannelCategoryFilter.ALL else it }
+    val visibleChannels = remember(subscribedChannels, specialChannels, selectedCategory, searchQuery, favorites) {
+        (if (selectedCategory == ChannelCategoryFilter.SPECIAL) specialChannels else subscribedChannels)
             .filter { ChannelCategoryFilter.matches(selectedCategory, favorites, it) }
             .filter { ChannelNameMatcher.matchesQuery(it.canonicalName, searchQuery) }
     }
@@ -221,6 +224,7 @@ fun PhoneChannelsBrowseScreen(
                         horizontalArrangement = Arrangement.spacedBy(ZenithDimens.paddingS)
                     ) {
                         item("all") { CategoryChip("Все", selectedCategory == ChannelCategoryFilter.ALL, onClick = { selectedCategoryRaw = ChannelCategoryFilter.ALL }) }
+                        if (!editMode && specialChannels.isNotEmpty()) item("special") { CategoryChip("Особые", selectedCategory == ChannelCategoryFilter.SPECIAL, onClick = { selectedCategoryRaw = ChannelCategoryFilter.SPECIAL }) }
                         if (!editMode) item("fav") { CategoryChip("★ Избранные", selectedCategory == ChannelCategoryFilter.FAV, onClick = { selectedCategoryRaw = ChannelCategoryFilter.FAV }) }
                         items(categories, key = { "c_" + it.name }) { c ->
                             CategoryChip(

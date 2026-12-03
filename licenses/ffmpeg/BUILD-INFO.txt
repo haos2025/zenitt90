@@ -1,0 +1,1 @@
+decoders: ac3 eac3 mp2; FFmpeg release/6.0; media3 1.4.0; lib built WITHOUT --enable-gpl/--enable-nonfree

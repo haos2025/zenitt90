@@ -641,7 +641,7 @@ class PlaylistSourceRepository(
             // сотни тысяч объектов и OutOfMemoryError.
             val ourTvg = HashSet<String>()
             val ourNameKeys = HashSet<String>()
-            for (c in channelMatchingRepository.allChannels()) {
+            for (c in channelMatchingRepository.epgChannels()) {
                 c.tvgId?.let { ourTvg += it.lowercase().trim() }
                 ourNameKeys += EpgNameMatcher.keys(c.canonicalName)
             }
@@ -692,7 +692,7 @@ class PlaylistSourceRepository(
                 }
             }
             var byId = 0; var byName = 0; var logosAdded = 0
-            for (ch in channelMatchingRepository.allChannels()) {
+            for (ch in channelMatchingRepository.epgChannels()) {
                 // 1) по tvg-id без учёта регистра; 2) по названию (только если по id не нашлось).
                 var xid = ch.tvgId?.let { byLower[it.lowercase().trim()] }
                 var viaName = false
@@ -829,7 +829,7 @@ class PlaylistSourceRepository(
             false
         }
         val (programs, channelsWithEpg) = runCatching { epgProgramRepository.stats() }.getOrDefault(0 to 0)
-        val total = runCatching { channelMatchingRepository.allChannels().size }.getOrDefault(0)
+        val total = runCatching { channelMatchingRepository.epgChannels().size }.getOrDefault(0)
         val finished = System.currentTimeMillis()
         report.add(
             (if (ok) "Готово" else "Программу получить не удалось") +
@@ -898,7 +898,7 @@ class PlaylistSourceRepository(
         for (u in customEpgUrlList()) {
             if (tried.add(u) && refreshEpgFromXmltv(u, report, handled)) anyOk = true
         }
-        val total = runCatching { channelMatchingRepository.allChannels().size }.getOrDefault(Int.MAX_VALUE)
+        val total = runCatching { channelMatchingRepository.epgChannels().size }.getOrDefault(Int.MAX_VALUE)
         if (handled.size < total) {
             report?.add(
                 if (anyOk) "Программа есть не у всех каналов (${handled.size} из $total) — дополняю запасными источниками"
@@ -933,7 +933,9 @@ class PlaylistSourceRepository(
     private suspend fun refreshEpgFromShortEpgFallback(
         host: String, user: String, pass: String, streams: List<com.platinum.ott.data.local.entity.ChannelStreamEntity>
     ) {
-        streams.filter { it.externalStreamId != null }
+        // Лишним каналам (нерусские, 18+, мода и т. п.) программу не запрашиваем — каждый канал здесь отдельный запрос.
+        val allowed = channelMatchingRepository.epgChannels().map { it.id }.toHashSet()
+        streams.filter { it.externalStreamId != null && it.channelId in allowed }
             .chunked(4)
             .forEach { chunk ->
                 coroutineScope {

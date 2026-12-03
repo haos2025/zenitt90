@@ -65,6 +65,15 @@ class ChannelMatchingRepository(
     /** Все каналы (для сопоставления EPG по названию). */
     suspend fun allChannels(): List<com.platinum.ott.data.local.entity.ChannelEntity> = channelDao.getAll()
 
+    /** Автоскрытие нерусских и пропуск EPG; задаётся в SessionGraph. */
+    @Volatile var policy: ChannelPolicy? = null
+
+    /** Каналы, для которых нужно грузить программу: без скрытых, нерусских и «безпрограммных» (см. ChannelPolicy.skipEpg). */
+    suspend fun epgChannels(): List<com.platinum.ott.data.local.entity.ChannelEntity> {
+        val p = policy ?: return channelDao.getAll()
+        return channelDao.getAll().filterNot { p.skipEpg(it.id, it.canonicalName, it.category) }
+    }
+
     /**
      * Обрабатывает полный список каналов ОДНОГО источника за один refresh().
      * Тот же принцип "не чистим кэш, пока не убедились", что и в
