@@ -49,16 +49,27 @@ object ChannelClassifier {
     )
     private val MUSIC_STEMS = listOf(
         "муз", "music", "mtv", "vh1", "mezzo", "stingray", "clubbing", "клип", "радио", "radio", "concert", "концерт",
-        "karaoke", "караоке", "hip hop", "hip-hop", "jazz", "lounge", "шансон", "europa plus", "европа плюс", "ру тв", "ru tv", "ру.тв", "ru.tv"
+        "karaoke", "караоке", "hip hop", "hip-hop", "jazz", "lounge", "шансон", "schlager", "шлагер", "europa plus", "европа плюс", "ру тв", "ru tv", "ру.тв", "ru.tv"
     )
-    private val MUSIC_TOKENS = setOf("trace", "deluxe", "hits", "hit", "rap", "rock", "dance", "disco", "fm", "pop", "chart", "clip", "clips")
+    private val MUSIC_TOKENS = setOf("trace", "rap", "rock", "dance", "disco", "fm", "chart", "clip", "clips")
+    // Природа без речи: камин, аквариум, релакс, пейзажи. Документальные («BBC Earth», «Nat Geo», «Love Nature») сюда
+    // не входят — у них есть закадровая речь на чужом языке, они скрываются как обычные нерусские.
     private val NATURE_STEMS = listOf(
-        "nature", "природ", "wildlife", "wild ", "животн", "animal", "earth", "ocean", "океан", "aqua", "аквариум", "fireplace",
-        "камин", "relax", "релакс", "landscape", "пейзаж", "ambient", "safari", "сафари", "птиц", "nat geo", "national geographic"
+        "fireplace", "камин", "aquarium", "аквариум", "relax", "релакс", "ambient", "landscape", "пейзаж", "scenic", "webcam", "веб-камер", "вебкамер"
     )
 
+    /** Основа должна начинаться с начала слова: «nature» не находится в «signature», «pop» — в «laptop». */
+    private fun containsStem(text: String, stem: String): Boolean {
+        var i = text.indexOf(stem)
+        while (i >= 0) {
+            if (i == 0 || !text[i - 1].isLetterOrDigit()) return true
+            i = text.indexOf(stem, i + 1)
+        }
+        return false
+    }
+
     private fun has(text: String, toks: Set<String>, stems: List<String>, tokenList: Set<String>): Boolean =
-        stems.any { text.contains(it) } || toks.any { it in tokenList }
+        stems.any { containsStem(text, it) } || toks.any { it in tokenList }
 
     /** Тема по названию и категории; null — обычный канал. Порядок важен: сначала самое «особое». */
     fun theme(name: String?, category: String?): ChannelTheme? {
@@ -83,7 +94,7 @@ object ChannelClassifier {
     // Слова категорий/названий → код страны. Короткие слова сверяются целиком (токен), длинные — по вхождению.
     private val COUNTRY_STEMS: List<Pair<String, String>> = listOf(
         "германи" to "DE", "немецк" to "DE", "germany" to "DE", "deutsch" to "DE", "german" to "DE",
-        "украин" to "UA", "ukrain" to "UA", "польш" to "PL", "польск" to "PL", "poland" to "PL", "polsk" to "PL", "polish" to "PL",
+        "украин" to "UA", "україн" to "UA", "ukrain" to "UA", "македон" to "MK", "эмират" to "AE", "emirat" to "AE", "abu dhabi" to "AE", "dubai" to "AE", "дубай" to "AE", "канад" to "CA", "canada" to "CA", "австрал" to "AU", "australia" to "AU", "мексик" to "MX", "mexic" to "MX", "аргентин" to "AR", "argentin" to "AR", "египет" to "EG", "egypt" to "EG", "саудов" to "SA", "swiss" to "CH", "швейцар" to "CH", "австри" to "AT", "austria" to "AT", "бельги" to "BE", "belgi" to "BE", "ирланд" to "IE", "ireland" to "IE", "кипр" to "CY", "словак" to "SK", "словен" to "SI", "босни" to "BA", "черногор" to "ME", "монгол" to "MN", "польш" to "PL", "польск" to "PL", "poland" to "PL", "polsk" to "PL", "polish" to "PL",
         "турци" to "TR", "турец" to "TR", "turk" to "TR", "türk" to "TR", "сша" to "US", "америк" to "US", "american" to "US",
         "великобритан" to "UK", "british" to "UK", "англи" to "UK", "english" to "UK",
         "франци" to "FR", "france" to "FR", "french" to "FR", "итали" to "IT", "italy" to "IT", "italia" to "IT", "italian" to "IT",
@@ -102,7 +113,9 @@ object ChannelClassifier {
         "молдав" to "MD", "moldov" to "MD", "узбек" to "UZ", "uzbek" to "UZ", "таджик" to "TJ",
         "киргиз" to "KG", "kyrgyz" to "KG", "казахстан" to "KZ", "kazakh" to "KZ", "беларус" to "BY", "белорус" to "BY", "belarus" to "BY"
     )
-    private val COUNTRY_TOKENS = mapOf("uk" to "UK", "usa" to "US", "de" to "DE", "ua" to "UA", "tr" to "TR", "pl" to "PL")
+    // Страны с кириллицей, но не русским языком: «БНТ 1 BG», «РТС 1 RS», «Інтер UA».
+    private val CYRILLIC_FOREIGN = setOf("UA", "BG", "RS", "MK", "BA", "ME", "MN")
+    private val COUNTRY_TOKENS = mapOf("uk" to "UK", "usa" to "US", "de" to "DE", "ua" to "UA", "tr" to "TR", "pl" to "PL", "оаэ" to "AE", "uae" to "AE", "сша" to "US")
 
     private fun countryOf(text: String): String? {
         val toks = tokens(text)
@@ -152,7 +165,7 @@ object ChannelClassifier {
         val country = suffix ?: countryOf(c)
         // 4. Кириллица: русский, кроме украинских по стране.
         if (n.any { it in 'а'..'я' }) {
-            return if (country == "UA" && "UA" !in keep) Lang.FOREIGN else Lang.RUSSIAN
+            return if (country != null && country in CYRILLIC_FOREIGN && country !in keep) Lang.FOREIGN else Lang.RUSSIAN
         }
         // 5. Латиница: страна из суффикса или категории.
         if (country != null) return if (country == "RU" || country in keep) Lang.RUSSIAN else Lang.FOREIGN
@@ -172,28 +185,52 @@ object ChannelClassifier {
         "24/7", "24x7", "24х7", "24/24", "тест", "test", "резерв", "reserve", "backup", "webcam", "веб-камер", "вебкамер", "радио", "radio"
     )
 
-    private val LOOP_MARKERS = listOf(
-        "fireplace", "камин", "aqua", "аквариум", "relax", "релакс", "ambient", "landscape", "пейзаж", "love nature", "ocean", "океан"
-    )
-
     /** Нет смысла грузить программу: 18+, мода, блогеры, природа/«камин», радио, 24/7-петли, тестовые и резервные. */
     fun epgPointless(name: String?, category: String?, theme: ChannelTheme?): Boolean {
-        if (theme == ChannelTheme.ADULT || theme == ChannelTheme.FASHION || theme == ChannelTheme.BLOGGER) return true
+        if (theme == ChannelTheme.ADULT || theme == ChannelTheme.FASHION || theme == ChannelTheme.BLOGGER || theme == ChannelTheme.NATURE) return true
         val text = norm(name) + " | " + norm(category)
-        // Природа: у «Nat Geo», «Animal Planet» программа есть; без неё только петли — камин, аквариум, релакс, пейзажи.
-        if (theme == ChannelTheme.NATURE && LOOP_MARKERS.any { text.contains(it) }) return true
         return NO_EPG_MARKERS.any { text.contains(it) }
     }
 }
 
 /**
- * Политика каналов: автоскрытие нерусских, умная категория «Особые», пропуск EPG для лишних каналов.
+ * Личный список «Особые» — каналы 18+, моды и подобные, которые пользователь выбирает сам (долгое нажатие / меню
+ * канала). Хранится в отдельном файле настроек, поэтому доступен и экранам, и [ChannelPolicy].
+ */
+class SpecialChannelsStore(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+
+    fun ids(): Set<String> = prefs.getStringSet(KEY, emptySet()).orEmpty().toSet()
+
+    /** Добавляет/убирает канал и возвращает новый набор. */
+    fun toggle(id: String): Set<String> {
+        val cur = ids()
+        val next = if (id in cur) cur - id else cur + id
+        prefs.edit().putStringSet(KEY, next).apply()
+        return next
+    }
+
+    companion object {
+        const val FILE = "special_channels"
+        const val KEY = "ids"
+    }
+}
+
+/**
+ * Политика каналов: автоскрытие нерусских и пропуск EPG для лишних каналов.
  * Видимость вычисляется на лету (в базу скрытых записи не пишутся) — поэтому ручное «показать канал» /
  * «показать категорию» (запись-решение в [HiddenChannelsStore]) всегда сильнее автоскрытия, а выключение
- * переключателя сразу возвращает все каналы.
+ * переключателя сразу возвращает все каналы. Каналы из личного списка «Особые» автоскрытием не трогаются.
  */
 class ChannelPolicy(context: Context, private val store: HiddenChannelsStore) {
     private val prefs = context.getSharedPreferences("channel_policy", Context.MODE_PRIVATE)
+    private val specialPrefs = context.applicationContext.getSharedPreferences(SpecialChannelsStore.FILE, Context.MODE_PRIVATE)
+    @Volatile private var specialIds: Set<String> = specialPrefs.getStringSet(SpecialChannelsStore.KEY, emptySet()).orEmpty().toSet()
+    // Слушатель хранится в поле: SharedPreferences держит на него только слабую ссылку.
+    private val specialListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { sp, key ->
+        if (key == SpecialChannelsStore.KEY) specialIds = sp.getStringSet(SpecialChannelsStore.KEY, emptySet()).orEmpty().toSet()
+    }
+    init { specialPrefs.registerOnSharedPreferenceChangeListener(specialListener) }
 
     @Volatile var autoHideForeign: Boolean = prefs.getBoolean("auto_hide_foreign", true)
         set(v) { field = v; prefs.edit().putBoolean("auto_hide_foreign", v).apply() }
@@ -203,7 +240,7 @@ class ChannelPolicy(context: Context, private val store: HiddenChannelsStore) {
     @Volatile var skipEpgExtras: Boolean = prefs.getBoolean("skip_epg_extras", true)
         set(v) { field = v; prefs.edit().putBoolean("skip_epg_extras", v).apply() }
 
-    private class Info(val autoHide: Boolean, val special: Boolean, val epgPointless: Boolean)
+    private class Info(val autoHide: Boolean, val epgPointless: Boolean)
     private val cache = ConcurrentHashMap<String, Info>()
 
     private fun keep(): Set<String> = if (keepNeighbors) setOf("RU", "KZ", "BY", "KG") else setOf("RU")
@@ -213,24 +250,21 @@ class ChannelPolicy(context: Context, private val store: HiddenChannelsStore) {
         val lang = ChannelClassifier.language(name, category, keep())
         Info(
             autoHide = lang == ChannelClassifier.Lang.FOREIGN && theme == null,
-            special = ChannelClassifier.isSpecial(theme),
             epgPointless = ChannelClassifier.epgPointless(name, category, theme)
         )
     }
 
-    /** Скрыт ли канал автоматически как нерусский (ручное решение пользователя отменяет автоскрытие). */
+    /** Скрыт ли канал автоматически как нерусский (ручное решение пользователя и список «Особые» отменяют автоскрытие). */
     fun isAutoHidden(id: String, name: String, category: String?): Boolean {
         if (!autoHideForeign) return false
-        if (store.hasChannelDecision(id) || store.hasCategoryDecision(category)) return false
+        if (id in specialIds || store.hasChannelDecision(id) || store.hasCategoryDecision(category)) return false
         return info(name, category).autoHide
     }
 
-    /** Входит ли канал в «Особые» (18+, мода, блогеры и подобное). */
-    fun isSpecial(name: String, category: String?): Boolean = info(name, category).special
-
-    /** Не грузить программу передач для канала: скрытые (вручную, категорией, автоскрытием, PIN-ом) и «безпрограммные». */
+    /** Не грузить программу передач для канала: скрытые (вручную, категорией, автоскрытием, PIN-ом), «Особые» и «безпрограммные». */
     fun skipEpg(id: String, name: String, category: String?): Boolean {
         if (!skipEpgExtras) return false
+        if (id in specialIds) return true
         if (store.isChannelHidden(id) || store.isCategoryHidden(category) || isAutoHidden(id, name, category)) return true
         return info(name, category).epgPointless
     }

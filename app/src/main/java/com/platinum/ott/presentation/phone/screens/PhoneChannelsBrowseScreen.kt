@@ -46,6 +46,7 @@ import com.platinum.ott.core.platform.ZenithDimens
 import com.platinum.ott.data.repository.ChannelCategoryFilter
 import com.platinum.ott.data.repository.ChannelNameMatcher
 import com.platinum.ott.data.repository.ChannelUiItem
+import com.platinum.ott.data.repository.SpecialChannelsStore
 import com.platinum.ott.presentation.screens.channels.ChannelsUiState
 import com.platinum.ott.presentation.screens.channels.ChannelsViewModel
 import com.platinum.ott.presentation.screens.channels.DeleteChannelConfirmDialog
@@ -101,14 +102,19 @@ fun PhoneChannelsBrowseScreen(
         prefs.edit().putStringSet(ChannelCategoryFilter.KEY_FAVS, favorites).apply()
     }
 
+    // Личный список «Особые» (18+, мода и т. п.): каналы выбирает пользователь.
+    val specialStore = remember { SpecialChannelsStore(context) }
+    var specialIds by remember { mutableStateOf(specialStore.ids()) }
+    fun toggleSpecial(id: String) { specialIds = specialStore.toggle(id) }
+
     val allChannels = remember(uiState) {
         (uiState as? ChannelsUiState.Success)?.channels.orEmpty().sortedBy { it.channelNumber }.distinctBy { it.id }
     }
     var editMode by rememberSaveable { mutableStateOf(initialEdit || focusChannelId != null) }
     // Обычный режим — только видимые каналы; «Править» — все, скрытые приглушены.
     val subscribedChannels = remember(allChannels, editMode) { if (editMode) allChannels else allChannels.filter { it.isVisible } }
-    // Умная категория «Особые»: 18+, мода, блогеры и подобное; показывается и когда их основная категория скрыта.
-    val specialChannels = remember(allChannels) { allChannels.filter { it.isSpecial && !it.isHidden } }
+    // «Особые» — личный список: показывается и когда основная категория канала скрыта, но не под нерозблокированным PIN-ом.
+    val specialChannels = remember(allChannels, specialIds) { allChannels.filter { it.id in specialIds && !it.isHidden && !it.parentalLocked } }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var searchActive by rememberSaveable { mutableStateOf(false) }
     // Выбранная категория запоминается — после просмотра канала экран возвращается в неё; она же — категория
@@ -321,6 +327,7 @@ fun PhoneChannelsBrowseScreen(
                 Column(Modifier.fillMaxWidth().padding(bottom = ZenithDimens.paddingL)) {
                     Text(ch.canonicalName, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = ZenithDimens.paddingM))
                     SheetAction(if (ch.id in favorites) "Убрать из избранного" else "В избранное") { toggleFavorite(ch.id); actionSheetId = null }
+                    SheetAction(if (ch.id in specialIds) "Убрать из «Особых»" else "В «Особые» (18+, мода)") { toggleSpecial(ch.id); actionSheetId = null }
                     SheetAction("Телепрограмма") { actionSheetId = null; onOpenEpgGrid() }
                     SheetAction("Править этот канал") { actionSheetId = null; pendingScrollId = ch.id; pendingOpenEditor = true }
                 }

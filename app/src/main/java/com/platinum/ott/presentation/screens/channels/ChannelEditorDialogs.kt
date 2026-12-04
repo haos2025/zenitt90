@@ -326,6 +326,8 @@ internal fun ChannelEditorDialog(
     onToggleHidden: () -> Unit,
     onRename: () -> Unit,
     onCheck: () -> Unit,
+    isSpecial: Boolean = false,
+    onToggleSpecial: () -> Unit = {},
     onUp: () -> Unit,
     onDown: () -> Unit,
     onTop: () -> Unit,
@@ -378,6 +380,15 @@ internal fun ChannelEditorDialog(
                 modifier = Modifier.focusRequester(first),
                 icon = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                 selected = isFavorite
+            )
+        }
+        item {
+            TvActionCell(
+                if (isSpecial) "Убрать из «Особых»" else "В «Особые» (18+, мода)",
+                onClick = onToggleSpecial,
+                icon = androidx.compose.material.icons.Icons.Default.Star,
+                selected = isSpecial,
+                hint = "Личный список, который ты ведёшь сам"
             )
         }
         item {

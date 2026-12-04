@@ -25,7 +25,7 @@ object ChannelCategoryFilter {
     fun matches(raw: String, favorites: Set<String>, ch: ChannelUiItem): Boolean = when (raw) {
         ALL -> true
         FAV -> ch.id in favorites
-        SPECIAL -> ch.isSpecial && !ch.isHidden
+        SPECIAL -> true // список уже отобран по личному набору «Особые»
         else -> categoryOf(ch) == raw
     }
 

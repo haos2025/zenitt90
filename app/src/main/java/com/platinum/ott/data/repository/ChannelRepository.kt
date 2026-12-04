@@ -62,8 +62,8 @@ data class ChannelUiItem(
     val channelNumber: Int,
     // Метки качества вариантов канала («HD», «FHD», «4K»…), лучшие по умолчанию — первыми; для значка в списке.
     val qualities: List<String> = emptyList(),
-    // Умная категория «Особые»: 18+, мода, блогеры и подобное (см. ChannelPolicy).
-    val isSpecial: Boolean = false
+    /** Категория 18+ под родительским PIN-ом и ещё не разблокирована: такие каналы не показываются и в «Особых». */
+    val parentalLocked: Boolean = false
 ) {
     val isVisible: Boolean get() = !isHidden && !categoryHidden
 }
@@ -126,7 +126,7 @@ class ChannelRepository(
                 channelNumber = channel.sortOrder,
                 qualities = streams.map { ChannelNameParts.parse(it.rawTitle.orEmpty()) }
                     .sortedBy { it.qualityRank }.mapNotNull { it.qualityLabel }.distinct(),
-                isSpecial = policy?.isSpecial(channel.canonicalName, channel.category) == true
+                parentalLocked = hiddenStore.isParentalLocked(channel.category)
             )
         }
     }

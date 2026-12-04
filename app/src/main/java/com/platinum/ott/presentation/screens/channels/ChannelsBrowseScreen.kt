@@ -81,6 +81,7 @@ import com.platinum.ott.core.platform.ZenithDimens
 import com.platinum.ott.data.repository.ChannelNameMatcher
 import com.platinum.ott.data.repository.ChannelUiItem
 import com.platinum.ott.data.repository.HiddenChannelsStore
+import com.platinum.ott.data.repository.SpecialChannelsStore
 import com.platinum.ott.presentation.components.TvConfirmDialog
 import com.platinum.ott.ui.theme.ZenithFocusContainerActive
 import com.platinum.ott.ui.theme.CardSection
@@ -185,6 +186,10 @@ fun ChannelsBrowseScreen(
         favorites = if (id in favorites) favorites - id else favorites + id
         prefs.edit().putStringSet(KEY_FAVS, favorites).apply()
     }
+    // Личный список «Особые» (18+, мода и т. п.): каналы выбирает пользователь.
+    val specialStore = remember { SpecialChannelsStore(context) }
+    var specialIds by remember { mutableStateOf(specialStore.ids()) }
+    fun toggleSpecial(id: String) { specialIds = specialStore.toggle(id) }
     val appearance = LocalAppearance.current
     // Панель категорий: OK/«Вправо» на категории прячет её, «Влево» у левого края каналов — возвращает.
     var categoriesVisible by remember { mutableStateOf(true) }
@@ -206,8 +211,8 @@ fun ChannelsBrowseScreen(
     // В обычном режиме — только видимые (не скрытые сами и не в скрытой категории); в «Править» — все,
     // скрытые приглушены и подписаны «скрыт».
     val subscribedChannels = remember(allChannels, editMode) { if (editMode) allChannels else allChannels.filter { it.isVisible } }
-    // Умная категория «Особые»: 18+, мода, блогеры и подобное (ChannelPolicy). Показывается и когда их основная категория скрыта.
-    val specialChannels = remember(allChannels) { allChannels.filter { it.isSpecial && !it.isHidden } }
+    // «Особые» — личный список: показывается и когда основная категория канала скрыта, но не под нерозблокированным PIN-ом.
+    val specialChannels = remember(allChannels, specialIds) { allChannels.filter { it.id in specialIds && !it.isHidden && !it.parentalLocked } }
     val isChecking by viewModel.isChecking.collectAsStateWithLifecycle()
 
     // Окна: показ меню и редакторов. Канал в редакторе хранится по id, чтобы после перемещения показывать свежие данные.
@@ -608,6 +613,8 @@ fun ChannelsBrowseScreen(
             isFavorite = ch.id in favorites,
             isChecking = isChecking,
             onToggleFavorite = { toggleFavorite(ch.id) },
+            isSpecial = ch.id in specialIds,
+            onToggleSpecial = { toggleSpecial(ch.id) },
             onToggleHidden = { viewModel.setHidden(ch.id, !ch.isHidden) },
             onRename = { renameTarget = ch; editorId = null },
             onCheck = { viewModel.checkOne(ch.id) },
