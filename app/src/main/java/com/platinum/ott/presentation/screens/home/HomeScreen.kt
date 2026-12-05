@@ -24,6 +24,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -71,7 +73,12 @@ import com.platinum.ott.feed.FeedMode
 import com.platinum.ott.presentation.components.CatalogRow
 import com.platinum.ott.presentation.components.FocusRowCard
 import com.platinum.ott.presentation.components.MovieCard
+import com.platinum.ott.data.repository.HomeRowSort
+import com.platinum.ott.data.repository.HomeCardShape
+import com.platinum.ott.data.repository.SourceHomeSettings
 import com.platinum.ott.presentation.components.NavSidebar
+import com.platinum.ott.presentation.components.RowHeader
+import com.platinum.ott.presentation.components.isPlaylistVodId
 import com.platinum.ott.presentation.components.rememberRowFocusState
 import com.platinum.ott.presentation.components.rowEntry
 import com.platinum.ott.presentation.screens.feed.FeedChip
@@ -82,6 +89,7 @@ import com.platinum.ott.presentation.screens.feed.TileRow
 import com.platinum.ott.presentation.screens.feed.TvBadge
 import com.platinum.ott.presentation.screens.feed.categoryRoute
 import com.platinum.ott.ui.theme.ZenithOnSurface
+import com.platinum.ott.ui.theme.ZenithSecondary
 import com.platinum.ott.ui.theme.ZenithOnSurfaceVariant
 import kotlinx.coroutines.launch
 
@@ -90,20 +98,46 @@ import kotlinx.coroutines.launch
 // плейлист, каталог Zenith) стоят в ней рядами. Баннера нет — сверху полоса плиток.
 // ---------------------------------------------------------------------------------------------
 
-internal val HomeFilters = listOf(HomeContentFilter.ALL, HomeContentFilter.MOVIES, HomeContentFilter.SERIES)
+internal val HomeFilters = listOf(HomeContentFilter.ALL, HomeContentFilter.MOVIES, HomeContentFilter.SERIES, HomeContentFilter.PLAYLIST)
 
 /** Элемент общего списка главной. */
 internal sealed interface HomeBlock { val key: String }
 internal class TopBlock : HomeBlock { override val key = "top" }
-internal class ContinueBlock : HomeBlock { override val key = "continue" }
+/** Ряд «Продолжить»: [playlist] = false — из каталога Zenith («Продолжить просмотр»), true — из своего плейлиста («Продолжить из плейлиста»). */
+internal class ContinueBlock(val playlist: Boolean, val entries: List<WatchHistoryEntity>) : HomeBlock {
+    override val key = if (playlist) "continue_playlist" else "continue"
+}
 internal class EpisodesBlock : HomeBlock { override val key = "episodes" }
-internal class CatalogBlock(override val key: String, val title: String, val movies: List<Movie>, val playlist: Boolean) : HomeBlock
+internal class CatalogBlock(
+    override val key: String, val title: String, val movies: List<Movie>, val playlist: Boolean,
+    val autoShape: Boolean = false,
+    /** Форма карточек, заданная в настройках источника: true — широкие, false — постеры, null — не задана. */
+    val forceWide: Boolean? = null
+) : HomeBlock
 internal class FeedBlock(override val key: String, val entry: FeedEntry) : HomeBlock
 internal class NoteBlock(override val key: String, val text: String, val actionLabel: String?, val action: (() -> Unit)?) : HomeBlock
+
+/** Настройки показа источников на главной ([HomeSourceStore]) и названия источников (по порядку приоритета). */
+internal class HomeSources(
+    val settings: Map<String, SourceHomeSettings> = emptyMap(),
+    val labels: Map<String, String> = emptyMap()
+)
+
+private fun historyProgress(e: WatchHistoryEntity): Float =
+    if (e.durationMs > 0) (e.positionMs.toFloat() / e.durationMs).coerceIn(0f, 1f) else 0f
+
+private fun sortPlaylist(list: List<Movie>, sort: HomeRowSort): List<Movie> = when (sort) {
+    // Номер записи в id («…_m3u_17», «xt_123») — порядок следования в плейлисте.
+    HomeRowSort.PLAYLIST -> list.sortedBy { it.id.substringAfterLast('_').toIntOrNull() ?: Int.MAX_VALUE }
+    HomeRowSort.TITLE -> list.sortedBy { it.title.lowercase() }
+    HomeRowSort.YEAR -> list.sortedByDescending { it.year }
+}
 
 /** Применяет фильтр «Фильмы/Сериалы» к ряду ленты; ряд, в котором осталось меньше трёх карточек, скрывается. */
 internal fun FeedEntry.filtered(f: HomeContentFilter): FeedEntry? {
     val e = this
+    // «Мой плейлист» — только свои ряды, подборки TMDB скрыты.
+    if (f == HomeContentFilter.PLAYLIST) return null
     if (e !is FeedEntry.Row || f == HomeContentFilter.ALL) return e
     val items = e.items.filter { if (f == HomeContentFilter.SERIES) it.isTv else !it.isTv }
     return if (items.size >= 3) e.copy(items = items) else null
@@ -121,27 +155,95 @@ internal fun buildHomeBlocks(
     feedLoading: Boolean,
     onRetryCatalog: () -> Unit,
     onSources: () -> Unit,
-    onRetryFeed: () -> Unit
+    onRetryFeed: () -> Unit,
+    sources: HomeSources = HomeSources()
 ): List<HomeBlock> {
     val out = ArrayList<HomeBlock>()
     out.add(TopBlock())
     val own = mode == FeedMode.MAIN
+    val ownOnly = filter == HomeContentFilter.PLAYLIST
     val movies = (uiState as? HomeUiState.Success)?.movies.orEmpty().filter { it.matchesFilter(filter) }
     val catalogRows = ArrayList<CatalogBlock>()
     if (own) {
-        if (filter == HomeContentFilter.ALL) {
-            if (continueWatching.isNotEmpty()) out.add(ContinueBlock())
-            if (schedule.isNotEmpty()) out.add(EpisodesBlock())
+        fun settingsOf(id: String?): SourceHomeSettings = if (id == null) SourceHomeSettings() else sources.settings[id] ?: SourceHomeSettings()
+        // Какому источнику принадлежит запись истории: по каталогу (id эпизода / сериала), иначе по префиксу id.
+        val all = (uiState as? HomeUiState.Success)?.movies.orEmpty()
+        val sourceById = HashMap<String, String>()
+        val sourceBySeries = HashMap<String, String>()
+        all.forEach { m ->
+            val sid = m.sourceId ?: return@forEach
+            sourceById[m.id] = sid
+            m.seriesId?.let { sourceBySeries[it] = sid }
         }
-        val playlist = movies.filter { it.isPlaylistSourced }
-        if (playlist.isNotEmpty()) out.add(CatalogBlock("playlist", "Мой плейлист", playlist, true))
-        movies.filter { !it.isPlaylistSourced }
-            .groupBy { it.genre.ifBlank { "Каталог" } }
-            .entries.sortedByDescending { genrePriority[it.key] ?: 0 }
-            .forEach { (g, list) -> catalogRows.add(CatalogBlock("catalog_$g", g, list, false)) }
+        fun entrySource(e: WatchHistoryEntity): String? =
+            sourceById[e.contentId] ?: e.seriesId?.let { sourceBySeries[it] } ?: run {
+                val id = e.contentId
+                when {
+                    id.contains("_m3u_") -> id.substringBefore("_m3u_")
+                    id.contains("_xt_") -> id.substringBefore("_xt_")
+                    else -> null
+                }
+            }
+
+        // «Продолжить»: каталог Zenith и свой плейлист — РАЗНЫЕ ряды; каналы сюда не попадают.
+        val resumable = continueWatching.filter { e -> !e.contentId.startsWith("ch_") }
+        if (filter == HomeContentFilter.ALL) {
+            // Просмотренный до конца фильм скрыт (у сериала остаётся запись последней серии).
+            val fromCatalog = resumable.filter { !isPlaylistVodId(it.contentId) && !(it.completed && it.seriesId == null) }
+            if (fromCatalog.isNotEmpty()) out.add(ContinueBlock(false, fromCatalog))
+        }
+        if (filter == HomeContentFilter.ALL || ownOnly) {
+            val fromPlaylist = resumable.filter { e ->
+                if (!isPlaylistVodId(e.contentId)) return@filter false
+                val st = settingsOf(entrySource(e))
+                if (!st.showOnHome || !st.continueRow) return@filter false
+                val watched = e.completed || historyProgress(e) > 0.95f
+                !(watched && (st.hideWatched || e.seriesId == null))
+            }
+            if (fromPlaylist.isNotEmpty()) out.add(ContinueBlock(true, fromPlaylist))
+        }
+        if (filter == HomeContentFilter.ALL && schedule.isNotEmpty()) out.add(EpisodesBlock())
+
+        // Свой плейлист: ряды по источнику → (включённые группы) → тип (фильмы / сериалы). Форма карточек —
+        // одна на ряд: из настроек источника или по большинству обложек. Источников больше одного — ряды подписаны их именами.
+        val playlist = movies.filter { it.isPlaylistSourced && settingsOf(it.sourceId).showOnHome }
+        val buckets = playlist.groupBy { it.sourceId.orEmpty() }
+            .toList().sortedBy { (sid, _) -> sources.labels.keys.indexOf(sid).let { if (it < 0) Int.MAX_VALUE else it } }
+        val multi = buckets.size > 1
+        for ((sid, items) in buckets) {
+            val st = settingsOf(sid.ifEmpty { null })
+            val base = if (multi) (sources.labels[sid] ?: "Источник") else "Мой плейлист"
+            val sorted = sortPlaylist(items, st.sort)
+            val autoShape = st.shape == HomeCardShape.AUTO
+            val forceWide: Boolean? = when (st.shape) { HomeCardShape.AUTO -> null; HomeCardShape.POSTER -> false; HomeCardShape.WIDE -> true }
+            fun limit(l: List<Movie>) = if (st.perRow > 0) l.take(st.perRow) else l
+            fun addRow(key: String, title: String, list: List<Movie>) {
+                if (list.isNotEmpty()) out.add(CatalogBlock("pl_${sid}_$key", title, limit(list), true, autoShape, forceWide))
+            }
+            // Включённые группы — каждая отдельным рядом, в порядке, выбранном пользователем.
+            val groupNames = st.groupOrder.filter { it in st.enabledGroups } + st.enabledGroups.filter { it !in st.groupOrder }
+            for (g in groupNames) {
+                val inGroup = sorted.filter { it.genre == g }
+                val gm = inGroup.filter { it.seriesId == null }
+                val gs = inGroup.filter { it.seriesId != null }
+                if (gm.isNotEmpty() && gs.isNotEmpty()) {
+                    addRow("g_${g}_m", "$base · $g · Фильмы", gm)
+                    addRow("g_${g}_s", "$base · $g · Сериалы", gs)
+                } else addRow("g_$g", "$base · $g", inGroup)
+            }
+            val rest = sorted.filter { it.genre !in st.enabledGroups }
+            addRow("movies", "$base · Фильмы", rest.filter { it.seriesId == null })
+            addRow("series", "$base · Сериалы", rest.filter { it.seriesId != null })
+        }
+        if (!ownOnly) {
+            movies.filter { !it.isPlaylistSourced }
+                .groupBy { it.genre.ifBlank { "Каталог" } }
+                .entries.sortedByDescending { genrePriority[it.key] ?: 0 }
+                .forEach { (g, list) -> catalogRows.add(CatalogBlock("catalog_$g", g, list, false)) }
+        }
         when (val st = uiState) {
             is HomeUiState.Error -> out.add(NoteBlock("note_catalog", "Каталог Zenith недоступен: ${st.message}", "Повторить", onRetryCatalog))
-            is HomeUiState.Success -> if (playlist.isEmpty() && catalogRows.isEmpty() && continueWatching.isEmpty() && filter == HomeContentFilter.ALL) {
+            is HomeUiState.Success -> if (all.none { it.isPlaylistSourced } && catalogRows.isEmpty() && resumable.isEmpty() && (filter == HomeContentFilter.ALL || ownOnly)) {
                 out.add(NoteBlock("note_sources", "Добавьте источник (плейлист или Xtream), чтобы здесь появились ваши фильмы и сериалы.", "Источники", onSources))
             }
             else -> {}
@@ -159,7 +261,7 @@ internal fun buildHomeBlocks(
             if (tmdbRows % 2 == 0 && ci < catalogRows.size) out.add(catalogRows[ci++])
         }
     }
-    if (entries.isEmpty() && !feedLoading) {
+    if (entries.isEmpty() && !feedLoading && !ownOnly) {
         out.add(NoteBlock("note_feed", "Не удалось собрать ленту TMDB. Проверьте интернет и ключ TMDB.", "Повторить", onRetryFeed))
     }
     return out
@@ -205,12 +307,15 @@ fun HomeScreen(
 
     // ---- сборка общего списка
     val genrePriority = viewModel.genrePriority
-    val blocks: List<HomeBlock> = remember(uiState, continueWatching, schedule, entries, mode, filter, genrePriority, feedLoading) {
+    val homeSettings by viewModel.homeSettings.collectAsStateWithLifecycle()
+    val sourceLabels = viewModel.sourceLabels
+    val blocks: List<HomeBlock> = remember(uiState, continueWatching, schedule, entries, mode, filter, genrePriority, feedLoading, homeSettings, sourceLabels) {
         buildHomeBlocks(
             uiState, continueWatching, schedule, entries, mode, filter, genrePriority, feedLoading,
             onRetryCatalog = { viewModel.loadCatalog() },
             onSources = { navController.navigate("sources") },
-            onRetryFeed = { feedVm.reload() }
+            onRetryFeed = { feedVm.reload() },
+            sources = HomeSources(homeSettings, sourceLabels)
         )
     }
 
@@ -223,14 +328,14 @@ fun HomeScreen(
             (info.visibleItemsInfo.lastOrNull()?.index ?: -1) to info.totalItemsCount
         }.collect { (last, total) ->
             if (last >= 0 && last >= total - 3) {
-                feedVm.loadMore()
+                if (filterNow != HomeContentFilter.PLAYLIST) feedVm.loadMore()
                 if (modeNow == FeedMode.MAIN && filterNow == HomeContentFilter.ALL) viewModel.loadMore()
             }
         }
     }
 
-    val showSpinner by remember(blocks, uiState, feedLoading, loadingMore) {
-        derivedStateOf { loadingMore || feedLoading || (uiState is HomeUiState.Loading && mode == FeedMode.MAIN && blocks.size <= 1) }
+    val showSpinner by remember(blocks, uiState, feedLoading, loadingMore, filter) {
+        derivedStateOf { (filter != HomeContentFilter.PLAYLIST && (loadingMore || feedLoading)) || (uiState is HomeUiState.Loading && mode == FeedMode.MAIN && blocks.size <= 1) }
     }
 
     Row(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -247,33 +352,46 @@ fun HomeScreen(
             ) {
                 items(blocks, key = { it.key }) { b ->
                     when (b) {
-                        is TopBlock -> HomeTop(
+                        is TopBlock -> HomeTopTv(
                             mode = mode, filter = filter,
                             onMode = { feedVm.setMode(it) },
                             onSections = { showSections = true },
                             onChannels = { navController.navigate("channels") },
-                            onFilter = { f -> filterIdx = if (f == filter) 0 else HomeFilters.indexOf(f) },
+                            onFavorites = { navController.navigate("favorites") },
+                            onHistory = { navController.navigate("history") },
+                            onFilter = { f ->
+                                // «Всё» возвращает основную ленту; «Мой плейлист» — тоже только основная.
+                                if (mode != FeedMode.MAIN && (f == HomeContentFilter.ALL || f == HomeContentFilter.PLAYLIST)) feedVm.setMode(FeedMode.MAIN)
+                                filterIdx = HomeFilters.indexOf(f).coerceAtLeast(0)
+                            },
                             onRefresh = { feedVm.reload(); viewModel.loadCatalog() },
                             onSettings = { showSettings = true }
                         )
-                        is ContinueBlock -> ContinueWatchingRow(entries = continueWatching, onClick = onMovieClick)
+                        is ContinueBlock -> if (b.playlist) ContinueRow(
+                            title = "Продолжить из плейлиста", entries = b.entries, onClick = onMovieClick,
+                            icon = Icons.Default.PlaylistPlay, tint = ZenithSecondary
+                        ) else ContinueRow(title = "Продолжить просмотр", entries = b.entries, onClick = onMovieClick)
                         is EpisodesBlock -> EpisodesRow(schedule, continueWatching) { id -> navController.navigate("series/$id") }
                         is CatalogBlock -> CatalogRow(
                             title = b.title, movies = b.movies, onMovieClick = onMovieClick,
                             resolvedPosters = viewModel.resolvedPosters,
                             onResolvePoster = { movie, widthPx -> viewModel.resolvePosterIfNeeded(movie, widthPx) },
-                            isPlaylistRow = b.playlist
+                            isPlaylistRow = b.playlist,
+                            autoShape = b.autoShape,
+                            forceWide = b.forceWide,
+                            rowKey = b.key
                         )
                         is FeedBlock -> when (val e = b.entry) {
                             is FeedEntry.Row -> PosterRow(
-                                e, 130.dp, 195.dp, 56.dp, openItem,
+                                e, ZenithDimens.cardWidth, ZenithDimens.cardWidth * 1.5f, 56.dp, openItem,
                                 { pid -> navController.navigate("person/$pid") },
                                 tvBadge = true,
                                 onMore = { c -> navController.navigate(categoryRoute(c)) },
                                 catalog = feedVm.catalog,
-                                onVisible = { item -> feedVm.checkCatalog(item) }
+                                onVisible = { item -> feedVm.checkCatalog(item) },
+                                large = true
                             )
-                            is FeedEntry.Tiles -> TileRow(e, feedVm, 56.dp) { tile -> navController.navigate(categoryRoute(tile.category)) }
+                            is FeedEntry.Tiles -> TileRow(e, feedVm, 56.dp, large = true) { tile -> navController.navigate(categoryRoute(tile.category)) }
                         }
                         is NoteBlock -> Column(Modifier.padding(horizontal = 56.dp)) {
                             Text(b.text, color = ZenithOnSurfaceVariant, fontSize = 14.sp)
@@ -402,35 +520,6 @@ internal fun SectionsDialog(
 // Свои ряды
 // ---------------------------------------------------------------------------------------------
 
-// «Продолжить просмотр»: записи истории (WatchHistoryUseCase.getRecentDeduped) тем же MovieCard, что и обычные ряды.
-@Composable
-private fun ContinueWatchingRow(entries: List<WatchHistoryEntity>, onClick: (String) -> Unit, modifier: Modifier = Modifier) {
-    Column(modifier = modifier) {
-        Text(
-            text = "Продолжить просмотр",
-            style = MaterialTheme.typography.titleLarge,
-            color = ZenithOnSurface,
-            modifier = Modifier.padding(start = 56.dp, bottom = ZenithDimens.paddingSM)
-        )
-        LazyRow(
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 56.dp),
-            horizontalArrangement = Arrangement.spacedBy(ZenithDimens.paddingM)
-        ) {
-            items(entries.distinctBy { it.contentId }, key = { it.contentId }) { entry ->
-                MovieCard(
-                    title = entry.title, poster = entry.poster ?: "", year = 0, onClick = { onClick(entry.contentId) },
-                    contentScale = com.platinum.ott.presentation.components.contentScaleForId(entry.contentId),
-                    progress = if (entry.durationMs > 0) (entry.positionMs.toFloat() / entry.durationMs).coerceIn(0f, 1f) else null,
-                    // Серии/фильмы из плейлиста — горизонтальная карточка, вид по реальной картинке.
-                    wide = com.platinum.ott.presentation.components.isPlaylistVodId(entry.contentId),
-                    autoScale = com.platinum.ott.presentation.components.isPlaylistVodId(entry.contentId)
-                )
-            }
-        }
-    }
-}
-
 private const val DAY_MS = 24L * 3600_000L
 
 private fun dayStart(ms: Long): Long {
@@ -466,11 +555,7 @@ internal fun EpisodesRow(
     }
     val focus = rememberRowFocusState()
     Column {
-        Text(
-            "Выходы эпизодов",
-            style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge, color = ZenithOnSurface,
-            modifier = Modifier.padding(start = pad, bottom = ZenithDimens.paddingSM)
-        )
+        RowHeader("Выходы эпизодов", startPad = pad, large = !compact)
         LazyRow(
             state = focus.listState,
             contentPadding = PaddingValues(horizontal = pad, vertical = 8.dp),

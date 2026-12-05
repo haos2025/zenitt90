@@ -10,4 +10,6 @@ data class Movie(val id: String, val year: Int, val title: String, val poster: S
     val description: String = "", val genre: String = "", val duration: String = "",
     val rating: Double = 0.0, val streamUrl: String = "",
     val seriesId: String? = null, val seriesTitle: String? = null,
-    val seasonNumber: Int? = null, val episodeNumber: Int? = null)
+    val seasonNumber: Int? = null, val episodeNumber: Int? = null,
+    // Источник-плейлист, из которого пришла запись (только для контента плейлиста; у каталога Zenith null).
+    val sourceId: String? = null)

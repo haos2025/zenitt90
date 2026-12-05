@@ -24,7 +24,7 @@ sealed interface HomeUiState {
 // известному на клиенте типу контента, ничего нового не считаем и не
 // запрашиваем повторно с сервера.
 enum class HomeContentFilter(val label: String) {
-    ALL("Всё"), MOVIES("Фильмы"), SERIES("Сериалы"), CHANNELS("Каналы")
+    ALL("Всё"), MOVIES("Фильмы"), SERIES("Сериалы"), CHANNELS("Каналы"), PLAYLIST("Мой плейлист")
 }
 
 fun Movie.matchesFilter(filter: HomeContentFilter): Boolean = when (filter) {
@@ -43,6 +43,8 @@ fun Movie.matchesFilter(filter: HomeContentFilter): Boolean = when (filter) {
     // недостижима в обычном потоке — оставлена как safe-default на случай,
     // если кто-то выставит фильтр в этот кейс в обход HomeScreen.kt.
     HomeContentFilter.CHANNELS -> false
+    // «Мой плейлист» — только то, что пришло из собственных источников (m3u/Xtream).
+    HomeContentFilter.PLAYLIST -> isPlaylistSourced
 }
 
 // Решение 4 ("Мой плейлист" визуально отличается) — тот же признак, что уже

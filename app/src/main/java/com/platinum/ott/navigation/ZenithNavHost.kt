@@ -22,6 +22,8 @@ import com.platinum.ott.presentation.screens.sources.SourceFilter
 import com.platinum.ott.presentation.screens.epg.EpgSettingsScreen
 import com.platinum.ott.presentation.phone.screens.PhoneEpgSettingsScreen
 import com.platinum.ott.presentation.screens.sources.SourcesScreen
+import com.platinum.ott.presentation.screens.sources.SourceHomeSettingsScreen
+import com.platinum.ott.presentation.phone.screens.PhoneSourceHomeSettingsScreen
 import com.platinum.ott.presentation.screens.sources.AddSourceScreen
 import com.platinum.ott.presentation.screens.favorites.FavoritesScreen
 import com.platinum.ott.presentation.screens.history.HistoryScreen
@@ -51,7 +53,6 @@ import com.platinum.ott.presentation.phone.screens.PhoneCacheManagementScreen
 import com.platinum.ott.presentation.phone.screens.PhoneSourcesScreen
 import com.platinum.ott.presentation.phone.screens.PhoneAddSourceScreen
 import com.platinum.ott.presentation.phone.screens.PhonePersonDetailScreen
-import com.platinum.ott.presentation.screens.feed.FeedScreen
 import com.platinum.ott.presentation.screens.feed.FeedCategoryScreen
 
 @Composable
@@ -67,9 +68,20 @@ fun ZenithNavHost(startDestination: String, isTV: Boolean, modifier: Modifier = 
             TvMenu(isTV, navController) {
                 if (isTV) SourcesScreen(
                     onBackPressed = { navController.popBackStack() },
-                    onAddSourceClick = { navController.navigate("add_source") }
+                    onAddSourceClick = { navController.navigate("add_source") },
+                    onOpenHomeSettings = { id -> navController.navigate("source_home?sourceId=$id") }
                 )
                 else PhoneSourcesScreen(navController, onAddSourceClick = { navController.navigate("add_source") })
+            }
+        }
+        // «Мой плейлист → Настройки на главной» (из меню «⋮» источника): показ источника, ряды, группы.
+        composable(
+            route = "source_home?sourceId={sourceId}",
+            arguments = listOf(navArgument("sourceId") { type = NavType.StringType; nullable = true; defaultValue = null })
+        ) {
+            TvMenu(isTV, navController) {
+                if (isTV) SourceHomeSettingsScreen(onBack = { navController.popBackStack() })
+                else PhoneSourceHomeSettingsScreen(navController)
             }
         }
         // «Настройки → Телепрограмма (EPG)»: статус загрузки, журнал, «Обновить сейчас».

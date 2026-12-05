@@ -22,6 +22,11 @@ import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
@@ -72,35 +77,35 @@ fun PhoneBottomBar(navController: NavHostController) {
         NavigationBarItem(
             selected = currentRoute == "home",
             onClick = { navController.navigateToTab("home") },
-            icon = { Icon(Icons.Default.Home, "Главная") },
+            icon = { Icon(if (currentRoute == "home") Icons.Default.Home else Icons.Outlined.Home, "Главная") },
             label = { NavLabel("Главная") },
             colors = colors,
         )
         NavigationBarItem(
             selected = currentRoute == "channels",
             onClick = { navController.navigateToTab("channels") },
-            icon = { Icon(Icons.Default.Tv, "Каналы") },
+            icon = { Icon(if (currentRoute == "channels") Icons.Default.Tv else Icons.Outlined.Tv, "Каналы") },
             label = { NavLabel("Каналы") },
             colors = colors,
         )
         NavigationBarItem(
             selected = currentRoute == "search",
             onClick = { navController.navigateToTab("search") },
-            icon = { Icon(Icons.Default.Search, "Поиск") },
+            icon = { Icon(if (currentRoute == "search") Icons.Default.Search else Icons.Outlined.Search, "Поиск") },
             label = { NavLabel("Поиск") },
             colors = colors,
         )
         NavigationBarItem(
             selected = currentRoute == "favorites",
             onClick = { navController.navigateToTab("favorites") },
-            icon = { Icon(Icons.Default.Favorite, "Избранное") },
+            icon = { Icon(if (currentRoute == "favorites") Icons.Default.Favorite else Icons.Outlined.FavoriteBorder, "Избранное") },
             label = { NavLabel("Избранное") },
             colors = colors,
         )
         NavigationBarItem(
             selected = MoreItems.any { it.route == currentRoute } || currentRoute?.startsWith("settings_page") == true,
             onClick = { showMore = true },
-            icon = { Icon(Icons.Default.Menu, "Ещё") },
+            icon = { Icon(Icons.Outlined.Menu, "Ещё") },
             label = { NavLabel("Ещё") },
             colors = colors,
         )

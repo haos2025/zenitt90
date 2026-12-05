@@ -42,7 +42,13 @@ fun CatalogRow(
     // отличается от рядов бэкенд-каталога: акцентная иконка/цвет заголовка.
     // По умолчанию false, чтобы не ломать другие места, вызывающие
     // CatalogRow без этой логики (сейчас — только HomeScreen.kt).
-    isPlaylistRow: Boolean = false
+    isPlaylistRow: Boolean = false,
+    // Ряд плейлиста: форма карточек (постер или широкая) выбирается ОДИН раз на весь ряд — по большинству обложек.
+    // Остальные ряды берут форму из настройки «Внешний вид». Ключ нужен, чтобы запомнить выбор для ряда.
+    autoShape: Boolean = false,
+    // Форма из настроек источника (true — широкие, false — постеры); null — не задана.
+    forceWide: Boolean? = null,
+    rowKey: String = title
 ) {
     val density = LocalDensity.current
     // ZenithDimens.cardWidth — @Composable get() (адаптивен по WindowSize,
@@ -52,23 +58,20 @@ fun CatalogRow(
     val cardWidth = ZenithDimens.cardWidth
     // Форма карточек в рядах — настройка «Внешний вид» (Список в рядах не имеет смысла и считается постером).
     val wideStyle = com.platinum.ott.ui.theme.LocalAppearance.current.styleOf(com.platinum.ott.ui.theme.CardSection.MOVIES) == com.platinum.ott.ui.theme.CardStyle.WIDE
+    val coversWide: Boolean? = if (autoShape) com.platinum.ott.presentation.screens.home.rememberCoversWide(rowKey, movies.map { resolvedPosters[it.id] ?: it.poster }) else null
+    val rowWide = forceWide ?: coversWide ?: wideStyle
     val posterWidthPx = remember(density, cardWidth) { with(density) { cardWidth.roundToPx() } }
 
     Column(modifier = modifier) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 56.dp, bottom = 12.dp)) {
-            if (isPlaylistRow) {
-                Icon(Icons.Default.PlaylistPlay, contentDescription = "Мой плейлист", tint = ZenithSecondary, modifier = Modifier.padding(end = ZenithDimens.paddingXS))
-            }
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleLarge,
-                color = if (isPlaylistRow) ZenithSecondary else ZenithOnSurface
-            )
-        }
+        com.platinum.ott.presentation.components.RowHeader(
+            title = title, startPad = 56.dp, large = true,
+            icon = if (isPlaylistRow) Icons.Default.PlaylistPlay else null,
+            tint = if (isPlaylistRow) ZenithSecondary else ZenithOnSurface
+        )
 
         LazyRow(
             modifier = Modifier.fillMaxWidth(),
-            contentPadding         = PaddingValues(horizontal = 56.dp),
+            contentPadding         = PaddingValues(horizontal = 56.dp, vertical = 8.dp),
             horizontalArrangement  = Arrangement.spacedBy(16.dp)
         ) {
             items(
@@ -87,10 +90,10 @@ fun CatalogRow(
                     rating = movie.rating.takeIf { it > 0.0 },
                     contentScale = if (isPlaylistRow) androidx.compose.ui.layout.ContentScale.Fit else androidx.compose.ui.layout.ContentScale.Crop,
                     // Ряд плейлиста — серии/фильмы (широкие кадры): вписываем на всю ширину, без полей.
-                    logoPadding = !isPlaylistRow && !wideStyle,
-                    // Ряд плейлиста — горизонтальные карточки 16:9, способ вписывания — по реальной картинке.
-                    wide = isPlaylistRow || wideStyle,
-                    autoScale = isPlaylistRow || wideStyle
+                    logoPadding = !isPlaylistRow && !rowWide,
+                    // Форма — одна на весь ряд (rowWide); способ вписывания (Crop/Fit) — по реальной картинке.
+                    wide = rowWide,
+                    autoScale = isPlaylistRow || rowWide
                 )
             }
         }

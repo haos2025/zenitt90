@@ -127,7 +127,8 @@ class PlaylistRepository(
 private fun PlaylistMovieEntity.toMovie() = Movie(
     id = id, year = year, title = title, poster = poster ?: "",
     genre = genre ?: "Мой плейлист", streamUrl = streamUrl,
-    seriesId = seriesId, seriesTitle = seriesTitle, seasonNumber = seasonNumber, episodeNumber = episodeNumber
+    seriesId = seriesId, seriesTitle = seriesTitle, seasonNumber = seasonNumber, episodeNumber = episodeNumber,
+    sourceId = sourceId
 )
 
 data class PlaylistStreamInfo(val url: String, val headers: Map<String, String>)

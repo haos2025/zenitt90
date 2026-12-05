@@ -33,6 +33,7 @@ class HomeViewModel @Inject constructor(
     private val _uiState = MutableStateFlow<HomeUiState>(HomeUiState.Loading)
     val uiState: StateFlow<HomeUiState> = _uiState
 
+    // 30 записей: ряд делится на «Продолжить просмотр» (каталог) и «Продолжить из плейлиста».
     // Решение 2 (PROMPT_HOME_FEED_REDESIGN.md) — «Продолжить просмотр»
     // переиспользует уже готовую группировку серий сериала в одну запись
     // (WatchHistoryUseCase.getRecentDeduped(), вынесена туда из
@@ -42,7 +43,7 @@ class HomeViewModel @Inject constructor(
     // обновляться сама по себе (например, сразу после выхода из плеера),
     // не только при повторной loadCatalog().
     val continueWatching: StateFlow<List<WatchHistoryEntity>> =
-        watchHistoryUseCase.getRecentDeduped(15)
+        watchHistoryUseCase.getRecentDeduped(30)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // НОВОЕ (Home-полоса вместо HeroBanner, "Вариант 2" — с блоком "Новая
@@ -63,6 +64,13 @@ class HomeViewModel @Inject constructor(
     // HomeScreen.kt). Пересчитывается один раз на загрузку ленты
     // (loadCatalog()), не на каждую рекомпозицию — см. computeGenrePriority.
     var genrePriority: Map<String, Int> by mutableStateOf(emptyMap())
+        private set
+
+    // Настройки показа плейлистов на главной (Мой плейлист → Настройки на главной) и названия включённых источников
+    // по порядку приоритета — ряды плейлиста подписываются именем источника, когда их больше одного.
+    val homeSettings: StateFlow<Map<String, com.platinum.ott.data.repository.SourceHomeSettings>> = sessionGraph.homeSourceStore.state
+    private val playlistSourceRepository = sessionGraph.playlistSourceRepository
+    var sourceLabels: Map<String, String> by mutableStateOf(emptyMap())
         private set
 
     // ROADMAP.md п.11 (TMDB-постеры в сетке каталога) — раньше сознательно
@@ -116,6 +124,7 @@ class HomeViewModel @Inject constructor(
             // Повторный заход на главную: сразу показываем последний удачный каталог (в памяти процесса),
             // а обновление идёт в фоне — без вечной «загрузки», если backend спит или отвечает медленно.
             val previous = lastSuccess
+            sourceLabels = try { playlistSourceRepository.getAll().filter { it.enabled }.associate { it.id to it.label } } catch (_: Exception) { sourceLabels }
             _uiState.value = if (page == 1 && previous != null) previous else HomeUiState.Loading
 
             // Раньше M3U/Xtream-логин был "калиткой" без последствий — сохранял

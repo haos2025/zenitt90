@@ -62,6 +62,7 @@ fun PhoneSourcesScreen(
         PhoneSourcesList(
             filter = filter,
             onAddSourceClick = onAddSourceClick,
+            onOpenHomeSettings = { id -> navController.navigate("source_home?sourceId=$id") },
             modifier = Modifier.padding(padding),
             viewModel = viewModel
         )
@@ -73,6 +74,7 @@ fun PhoneSourcesScreen(
 fun PhoneSourcesList(
     filter: SourceFilter,
     onAddSourceClick: () -> Unit,
+    onOpenHomeSettings: (String) -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: SourcesViewModel = hiltViewModel()
 ) {
@@ -122,6 +124,7 @@ fun PhoneSourcesList(
                     onMoveUp = { viewModel.moveUp(item.id) },
                     onMoveDown = { viewModel.moveDown(item.id) },
                     onDelete = { deleteTarget = item },
+                    onHomeSettings = { onOpenHomeSettings(item.id) },
                     onReimportFile = {
                         reimportTargetId = item.id
                         reimportFilePicker.launch(arrayOf("audio/x-mpegurl", "application/x-mpegurl", "*/*"))
@@ -157,6 +160,7 @@ private fun PhoneSourceCard(
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
     onDelete: () -> Unit,
+    onHomeSettings: () -> Unit,
     onReimportFile: () -> Unit
 ) {
     var showMenu by remember(item.id) { mutableStateOf(false) }
@@ -220,6 +224,7 @@ private fun PhoneSourceCard(
                             leadingIcon = { Icon(Icons.Default.UploadFile, null) }
                         )
                     }
+                    if (item.contentCount > 0) DropdownMenuItem(text = { Text("Настройки на главной") }, onClick = { showMenu = false; onHomeSettings() })
                     DropdownMenuItem(text = { Text("Изменить название") }, onClick = { showMenu = false; onRename() })
                     DropdownMenuItem(text = { Text("Приоритет вверх") }, onClick = { showMenu = false; onMoveUp() }, enabled = !item.isFirst)
                     DropdownMenuItem(text = { Text("Приоритет вниз") }, onClick = { showMenu = false; onMoveDown() }, enabled = !item.isLast)

@@ -88,7 +88,9 @@ fun MovieCard(
     wide: Boolean = false,
     // autoScale — Crop, если форма картинки близка к форме карточки (теряется немного), иначе Fit
     // с фоном по бокам/сверху-снизу: постер или логотип не обрезается, широкий кадр заполняет wide-карточку.
-    autoScale: Boolean = false
+    autoScale: Boolean = false,
+    // subtitle — вторая строка подписи вместо «год · рейтинг» (в рядах «Продолжить»: «ещё 25 мин»).
+    subtitle: String? = null
 ) {
     val baseHeight = ZenithDimens.cardHeight
     val cardHeight = if (wide) baseHeight * 0.7f else baseHeight
@@ -177,7 +179,7 @@ fun MovieCard(
                 ) {
                     Column {
                         Text(title, color = ZenithOnSurface, style = MaterialTheme.typography.titleMedium, maxLines = if (isTv) 2 else 1, overflow = TextOverflow.Ellipsis)
-                        val meta = listOfNotNull(year.takeIf { it > 0 }?.toString(), rating?.let { "★ %.1f".format(it) }).joinToString("  ·  ")
+                        val meta = subtitle ?: listOfNotNull(year.takeIf { it > 0 }?.toString(), rating?.let { "★ %.1f".format(it) }).joinToString("  ·  ")
                         if (meta.isNotEmpty()) Text(meta, color = ZenithOnSurface.copy(alpha = 0.7f), style = MaterialTheme.typography.labelMedium)
                     }
                 }

@@ -15,7 +15,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -51,6 +51,8 @@ import com.platinum.ott.feed.FeedMode
 import com.platinum.ott.navigation.navigateToTab
 import com.platinum.ott.presentation.components.MovieCard
 import com.platinum.ott.presentation.phone.components.PhoneCatalogRow
+import com.platinum.ott.presentation.phone.components.PhoneContinueRow
+import com.platinum.ott.presentation.phone.components.PhoneHomeTop
 import com.platinum.ott.presentation.screens.feed.FeedChip
 import com.platinum.ott.presentation.screens.feed.FeedSettingsDialog
 import com.platinum.ott.presentation.screens.feed.FeedViewModel
@@ -64,6 +66,7 @@ import com.platinum.ott.presentation.screens.home.EpisodesRow
 import com.platinum.ott.presentation.screens.home.FeedBlock
 import com.platinum.ott.presentation.screens.home.HomeContentFilter
 import com.platinum.ott.presentation.screens.home.HomeFilters
+import com.platinum.ott.presentation.screens.home.HomeSources
 import com.platinum.ott.presentation.screens.home.HomeTop
 import com.platinum.ott.presentation.screens.home.HomeUiState
 import com.platinum.ott.presentation.screens.home.HomeViewModel
@@ -71,6 +74,7 @@ import com.platinum.ott.presentation.screens.home.NoteBlock
 import com.platinum.ott.presentation.screens.home.SectionsDialog
 import com.platinum.ott.presentation.screens.home.TopBlock
 import com.platinum.ott.presentation.screens.home.buildHomeBlocks
+import com.platinum.ott.ui.theme.ZenithSecondary
 import com.platinum.ott.ui.theme.ZenithOnSurface
 import com.platinum.ott.ui.theme.ZenithOnSurfaceVariant
 import kotlinx.coroutines.launch
@@ -117,12 +121,15 @@ fun PhoneHomeScreen(
     }
 
     val genrePriority = viewModel.genrePriority
-    val blocks = remember(uiState, continueWatching, schedule, entries, mode, filter, genrePriority, feedLoading) {
+    val homeSettings by viewModel.homeSettings.collectAsStateWithLifecycle()
+    val sourceLabels = viewModel.sourceLabels
+    val blocks = remember(uiState, continueWatching, schedule, entries, mode, filter, genrePriority, feedLoading, homeSettings, sourceLabels) {
         buildHomeBlocks(
             uiState, continueWatching, schedule, entries, mode, filter, genrePriority, feedLoading,
             onRetryCatalog = { viewModel.loadCatalog() },
             onSources = { navController.navigate("sources") },
-            onRetryFeed = { feedVm.reload() }
+            onRetryFeed = { feedVm.reload() },
+            sources = HomeSources(homeSettings, sourceLabels)
         )
     }
 
@@ -134,25 +141,17 @@ fun PhoneHomeScreen(
             (info.visibleItemsInfo.lastOrNull()?.index ?: -1) to info.totalItemsCount
         }.collect { (last, total) ->
             if (last >= 0 && last >= total - 3) {
-                feedVm.loadMore()
+                if (filterNow != HomeContentFilter.PLAYLIST) feedVm.loadMore()
                 if (modeNow == FeedMode.MAIN && filterNow == HomeContentFilter.ALL) viewModel.loadMore()
             }
         }
     }
-    val showSpinner by remember(blocks, uiState, feedLoading, loadingMore) {
-        derivedStateOf { loadingMore || feedLoading || (uiState is HomeUiState.Loading && mode == FeedMode.MAIN && blocks.size <= 1) }
+    val showSpinner by remember(blocks, uiState, feedLoading, loadingMore, filter) {
+        derivedStateOf { (filter != HomeContentFilter.PLAYLIST && (loadingMore || feedLoading)) || (uiState is HomeUiState.Loading && mode == FeedMode.MAIN && blocks.size <= 1) }
     }
 
     Scaffold(
-        // «Поиск» живёт в нижней панели, «Сериалы» — отдельный экран, поэтому здесь только значок сериалов.
-        topBar = {
-            TopAppBar(
-                title = { Text("ZENITH", color = MaterialTheme.colorScheme.primary) },
-                actions = {
-                    IconButton(onClick = { navController.navigateToTab("series") }) { Icon(Icons.Default.Movie, "Сериалы") }
-                }
-            )
-        },
+        // Шапка («Главная», обновить, настройки) — первым блоком списка; поиск живёт в нижней панели.
         bottomBar = { PhoneBottomBar(navController) }
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).background(MaterialTheme.colorScheme.background)) {
@@ -167,41 +166,50 @@ fun PhoneHomeScreen(
             ) {
                 items(blocks, key = { it.key }) { b ->
                     when (b) {
-                        is TopBlock -> HomeTop(
+                        is TopBlock -> PhoneHomeTop(
                             mode = mode, filter = filter,
                             onMode = { feedVm.setMode(it) },
                             onSections = { showSections = true },
                             onChannels = { navController.navigateToTab("channels") },
-                            onFilter = { f -> filterIdx = if (f == filter) 0 else HomeFilters.indexOf(f) },
+                            onFavorites = { navController.navigateToTab("favorites") },
+                            onHistory = { navController.navigateToTab("history") },
+                            onFilter = { f ->
+                                if (mode != FeedMode.MAIN && (f == HomeContentFilter.ALL || f == HomeContentFilter.PLAYLIST)) feedVm.setMode(FeedMode.MAIN)
+                                filterIdx = HomeFilters.indexOf(f).coerceAtLeast(0)
+                            },
                             onRefresh = { feedVm.reload(); viewModel.loadCatalog() },
-                            onSettings = { showSettings = true },
-                            pad = 12.dp, tileSize = 92.dp,
-                            extraTiles = listOf<Pair<String, () -> Unit>>(
-                                "Избранное" to { navController.navigateToTab("favorites") },
-                                "История" to { navController.navigateToTab("history") },
-                                "Настройки" to { navController.navigateToTab("settings") }
-                            )
+                            onSettings = { showSettings = true }
                         )
-                        is ContinueBlock -> PhoneContinueWatchingRow(entries = continueWatching, onClick = { navController.navigate("detail/$it") })
-                        is EpisodesBlock -> EpisodesRow(schedule, continueWatching, pad = 12.dp, compact = true) { id -> navController.navigate("series/$id") }
+                        is ContinueBlock -> if (b.playlist) PhoneContinueRow(
+                            title = "Продолжить из плейлиста", entries = b.entries,
+                            onClick = { navController.navigate("detail/$it") },
+                            icon = Icons.Default.PlaylistPlay, tint = ZenithSecondary
+                        ) else PhoneContinueRow(
+                            title = "Продолжить просмотр", entries = b.entries,
+                            onClick = { navController.navigate("detail/$it") }
+                        )
+                        is EpisodesBlock -> EpisodesRow(schedule, continueWatching, pad = 16.dp, compact = true) { id -> navController.navigate("series/$id") }
                         is CatalogBlock -> PhoneCatalogRow(
                             title = b.title, movies = b.movies, onMovieClick = { navController.navigate("detail/$it") },
                             resolvedPosters = viewModel.resolvedPosters,
                             onResolvePoster = { movie, widthPx -> viewModel.resolvePosterIfNeeded(movie, widthPx) },
-                            isPlaylistRow = b.playlist
+                            isPlaylistRow = b.playlist,
+                            autoShape = b.autoShape,
+                            forceWide = b.forceWide,
+                            rowKey = b.key
                         )
                         is FeedBlock -> when (val e = b.entry) {
                             is FeedEntry.Row -> PosterRow(
-                                e, 110.dp, 165.dp, 12.dp, openItem,
+                                e, 118.dp, 177.dp, 16.dp, openItem,
                                 { pid -> navController.navigate("person/$pid") },
                                 tvBadge = true,
                                 onMore = { c -> navController.navigate(categoryRoute(c)) },
                                 catalog = feedVm.catalog,
                                 onVisible = { item -> feedVm.checkCatalog(item) }
                             )
-                            is FeedEntry.Tiles -> TileRow(e, feedVm, 12.dp) { tile -> navController.navigate(categoryRoute(tile.category)) }
+                            is FeedEntry.Tiles -> TileRow(e, feedVm, 16.dp) { tile -> navController.navigate(categoryRoute(tile.category)) }
                         }
-                        is NoteBlock -> Column(Modifier.padding(horizontal = 12.dp)) {
+                        is NoteBlock -> Column(Modifier.padding(horizontal = 16.dp)) {
                             Text(b.text, color = ZenithOnSurfaceVariant)
                             if (b.actionLabel != null && b.action != null) {
                                 Spacer(Modifier.height(8.dp))
@@ -229,32 +237,4 @@ fun PhoneHomeScreen(
         showSettings = false
         if (changed) feedVm.reload()
     })
-}
-
-@Composable
-private fun PhoneContinueWatchingRow(entries: List<WatchHistoryEntity>, onClick: (String) -> Unit, modifier: Modifier = Modifier) {
-    Column(modifier = modifier) {
-        Text(
-            text = "Продолжить просмотр",
-            style = MaterialTheme.typography.titleMedium,
-            color = ZenithOnSurface,
-            modifier = Modifier.padding(horizontal = ZenithDimens.paddingM, vertical = ZenithDimens.paddingS)
-        )
-        LazyRow(
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = ZenithDimens.paddingM),
-            horizontalArrangement = Arrangement.spacedBy(ZenithDimens.paddingS)
-        ) {
-            items(entries, key = { it.contentId }) { entry ->
-                MovieCard(
-                    title = entry.title, poster = entry.poster ?: "", year = 0, onClick = { onClick(entry.contentId) },
-                    contentScale = com.platinum.ott.presentation.components.contentScaleForId(entry.contentId),
-                    progress = if (entry.durationMs > 0) (entry.positionMs.toFloat() / entry.durationMs).coerceIn(0f, 1f) else null,
-                    // Серии/фильмы из плейлиста — горизонтальная карточка, вид по реальной картинке.
-                    wide = com.platinum.ott.presentation.components.isPlaylistVodId(entry.contentId),
-                    autoScale = com.platinum.ott.presentation.components.isPlaylistVodId(entry.contentId)
-                )
-            }
-        }
-    }
 }

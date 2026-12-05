@@ -61,6 +61,8 @@ class SessionGraph @Inject constructor(
     lateinit var channelMatchingRepository: ChannelMatchingRepository; private set
     // Скрытые каналы и категории (заменили подписки на каналы) — см. HiddenChannelsStore.
     lateinit var hiddenChannelsStore: HiddenChannelsStore; private set
+    // Настройки показа плейлистов на главной (экран «Мой плейлист → Настройки на главной»).
+    lateinit var homeSourceStore: HomeSourceStore; private set
     lateinit var channelPolicy: ChannelPolicy; private set
     lateinit var parentalControl: ParentalControl; private set
     // Ручные правки каналов (категория, номер, порядок категорий), которые обновление источника не затирает.
@@ -135,6 +137,7 @@ class SessionGraph @Inject constructor(
         val api = RetrofitFactory.createApi(okHttpClient)
         channelUserEditsStore = ChannelUserEditsStore(appContext)
         hiddenChannelsStore = HiddenChannelsStore(appContext)
+        homeSourceStore = HomeSourceStore(appContext)
         parentalControl = ParentalControl(appContext)
         hiddenChannelsStore.parental = parentalControl
         channelMatchingRepository = ChannelMatchingRepository(database.channelDao(), database.channelStreamDao(), channelUserEditsStore, database.favoritesDao(), database.watchHistoryDao(), hiddenChannelsStore)

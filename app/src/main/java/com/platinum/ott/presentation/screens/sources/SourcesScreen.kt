@@ -49,6 +49,8 @@ import com.platinum.ott.ui.theme.*
 fun SourcesScreen(
     onBackPressed: () -> Unit,
     onAddSourceClick: () -> Unit,
+    // «Настройки на главной» из меню источника (id источника).
+    onOpenHomeSettings: (String) -> Unit = {},
     // Вкладки раздела «Каналы» (план 07): если заданы — рисуются в шапке рядом с заголовком.
     headerExtra: (@Composable () -> Unit)? = null,
     // Заголовок, когда вкладок нет (экран «Источники каталога» из Настроек).
@@ -117,6 +119,7 @@ fun SourcesScreen(
                         onMoveUp = { viewModel.moveUp(item.id) },
                         onMoveDown = { viewModel.moveDown(item.id) },
                         onDelete = { deleteTarget = item },
+                        onHomeSettings = { onOpenHomeSettings(item.id) },
                         onReimportFile = {
                             reimportTargetId = item.id
                             reimportFilePicker.launch(arrayOf("audio/x-mpegurl", "application/x-mpegurl", "*/*"))
@@ -159,6 +162,7 @@ private fun SourceCard(
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
     onDelete: () -> Unit,
+    onHomeSettings: () -> Unit,
     onReimportFile: () -> Unit
 ) {
     var showMenu by remember(item.id) { mutableStateOf(false) }
@@ -237,6 +241,7 @@ private fun SourceCard(
             Box {
                 TvIconButton(onClick = { showMenu = true }, contentDescription = "Действия", icon = Icons.Default.MoreVert)
                 DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                    if (item.contentCount > 0) DropdownMenuItem(text = { Text("Настройки на главной") }, onClick = { showMenu = false; onHomeSettings() })
                     DropdownMenuItem(text = { Text("Изменить название") }, onClick = { showMenu = false; onRename() })
                     DropdownMenuItem(text = { Text("Приоритет вверх") }, onClick = { showMenu = false; onMoveUp() }, enabled = !item.isFirst)
                     DropdownMenuItem(text = { Text("Приоритет вниз") }, onClick = { showMenu = false; onMoveDown() }, enabled = !item.isLast)

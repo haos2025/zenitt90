@@ -65,6 +65,7 @@ import com.platinum.ott.feed.FeedMode
 import com.platinum.ott.feed.FeedTile
 import com.platinum.ott.presentation.components.FocusRowCard
 import com.platinum.ott.presentation.components.RowContentPadding
+import com.platinum.ott.presentation.components.RowHeader
 import com.platinum.ott.presentation.components.rememberRowFocusState
 import com.platinum.ott.presentation.components.rowEntry
 import com.platinum.ott.ui.theme.ZenithOnSurface
@@ -164,17 +165,20 @@ internal fun PosterRow(
     onMore: ((FeedCategory) -> Unit)? = null,
     /** Результаты проверки каталога (FeedViewModel.catalog) и вызов проверки для карточки; null — пометок нет. */
     catalog: Map<String, String>? = null,
-    onVisible: ((FeedItem) -> Unit)? = null
+    onVisible: ((FeedItem) -> Unit)? = null,
+    /** Крупные заголовки (ТВ); на телефоне — компактные. */
+    large: Boolean = false
 ) {
     val focus = rememberRowFocusState()
     val density = LocalDensity.current
     val wPx = with(density) { posterW.roundToPx() }
     val hPx = with(density) { posterH.roundToPx() }
     Column {
-        Text(
-            entry.title, style = MaterialTheme.typography.titleMedium, color = ZenithOnSurface,
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(start = startPad + 6.dp, end = startPad)
+        // «Ещё ›» — пилюля в заголовке ряда (раньше была последней карточкой в конце ряда).
+        val more = entry.more
+        RowHeader(
+            title = entry.title, startPad = startPad, large = large,
+            onMore = if (more != null && onMore != null) ({ onMore(more) }) else null
         )
         Spacer(Modifier.height(4.dp))
         LazyRow(
@@ -196,26 +200,11 @@ internal fun PosterRow(
                     caption = { f -> CardCaption(item, f, absent) }
                 )
             }
-            val more = entry.more
-            if (more != null && onMore != null) {
-                item(key = "more_${entry.id}") {
-                    FocusRowCard(
-                        width = posterW, imageHeight = posterH, state = focus, index = entry.items.size,
-                        onClick = { onMore(more) },
-                        image = {
-                            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface), contentAlignment = Alignment.Center) {
-                                Text("Ещё  ›", color = ZenithOnSurface, textAlign = TextAlign.Center, fontWeight = FontWeight.Bold)
-                            }
-                        },
-                        caption = { }
-                    )
-                }
-            }
             val pid = entry.personId
             if (pid != null) {
                 item(key = "person_$pid") {
                     FocusRowCard(
-                        width = posterW, imageHeight = posterH, state = focus, index = entry.items.size + 1,
+                        width = posterW, imageHeight = posterH, state = focus, index = entry.items.size,
                         onClick = { onPerson(pid) },
                         image = {
                             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface), contentAlignment = Alignment.Center) {
@@ -262,13 +251,10 @@ private fun TileFace(tile: FeedTile, vm: FeedViewModel) {
 }
 
 @Composable
-internal fun TileRow(entry: FeedEntry.Tiles, vm: FeedViewModel, startPad: Dp, onTile: (FeedTile) -> Unit) {
+internal fun TileRow(entry: FeedEntry.Tiles, vm: FeedViewModel, startPad: Dp, large: Boolean = false, onTile: (FeedTile) -> Unit) {
     val focus = rememberRowFocusState()
     Column {
-        Text(
-            entry.title, style = MaterialTheme.typography.titleMedium, color = ZenithOnSurface,
-            modifier = Modifier.padding(start = startPad + 6.dp)
-        )
+        RowHeader(title = entry.title, startPad = startPad, large = large)
         Spacer(Modifier.height(4.dp))
         LazyRow(
             state = focus.listState,
@@ -286,115 +272,6 @@ internal fun TileRow(entry: FeedEntry.Tiles, vm: FeedViewModel, startPad: Dp, on
             }
         }
     }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Лента
-// ---------------------------------------------------------------------------------------------
-
-/**
- * Лента подборок (как плагин SURS для Lampa). Один экран и для ТВ, и для телефона; боковую панель / нижнюю
- * панель добавляет вызывающая сторона (ZenithNavHost).
- */
-@Composable
-fun FeedScreen(navController: NavHostController, isTv: Boolean, vm: FeedViewModel = hiltViewModel()) {
-    val entries by vm.entries.collectAsStateWithLifecycle()
-    val loading by vm.loading.collectAsStateWithLifecycle()
-    val loadingMore by vm.loadingMore.collectAsStateWithLifecycle()
-    val mode by vm.mode.collectAsStateWithLifecycle()
-    var showSettings by remember { mutableStateOf(false) }
-    var opening by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val listState = rememberLazyListState()
-    val focusManager = LocalFocusManager.current
-    val chipRequester = remember { FocusRequester() }
-
-    LaunchedEffect(Unit) { vm.ensureStarted() }
-
-    val startPad = if (isTv) 24.dp else 12.dp
-    val posterW = if (isTv) 120.dp else 110.dp
-    val posterH = if (isTv) 180.dp else 165.dp
-
-    val openItem: (FeedItem) -> Unit = { item ->
-        if (!opening) {
-            opening = true
-            scope.launch {
-                try {
-                    val id = vm.resolve(item)
-                    navController.navigate(if (id != null) "detail/$id" else "tmdb/${if (item.isTv) "tv" else "movie"}/${item.tmdbId}")
-                } finally { opening = false }
-            }
-        }
-    }
-
-    LaunchedEffect(listState, entries.size) {
-        snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index to listState.layoutInfo.totalItemsCount }
-            .collect { (last, total) -> if (last != null && last >= total - 3) vm.loadMore() }
-    }
-
-    Column(
-        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
-            .then(if (isTv) Modifier.padding(top = 16.dp) else Modifier.statusBarsPadding())
-    ) {
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = startPad, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            FeedMode.values().forEach { m ->
-                item(key = m.id) {
-                    FeedChip(
-                        m.label, selected = m == mode, onClick = { vm.setMode(m) },
-                        modifier = if (m == mode) Modifier.focusRequester(chipRequester) else Modifier
-                    )
-                }
-            }
-            item(key = "refresh") { FeedChip("Обновить", false, { vm.reload() }) }
-            item(key = "settings") { FeedChip("Настройки", false, { showSettings = true }) }
-        }
-        if (opening) LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(horizontal = startPad))
-        Spacer(Modifier.height(6.dp))
-
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            when {
-                entries.isEmpty() && loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                entries.isEmpty() -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Не удалось собрать ленту", color = ZenithOnSurface)
-                    Text("Проверьте интернет и ключ TMDB", color = ZenithOnSurfaceVariant, fontSize = 13.sp)
-                    Spacer(Modifier.height(12.dp))
-                    FeedChip("Повторить", false, { vm.reload() })
-                }
-                else -> LazyColumn(
-                    state = listState,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    contentPadding = PaddingValues(bottom = 24.dp),
-                    modifier = Modifier.onPreviewKeyEvent { e ->
-                        // Вверх из верхнего ряда — на кнопки режимов, если штатный поиск фокуса ничего не нашёл.
-                        if (isTv && e.type == KeyEventType.KeyDown && e.key == Key.DirectionUp) {
-                            if (!focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Up)) {
-                                try { chipRequester.requestFocus() } catch (_: Exception) {}
-                            }
-                            true
-                        } else false
-                    }
-                ) {
-                    itemsIndexed(entries, key = { i, e -> "${i}_${e.id}" }) { _, entry ->
-                        when (entry) {
-                            is FeedEntry.Row -> PosterRow(entry, posterW, posterH, startPad, openItem, { pid -> navController.navigate("person/$pid") }, tvBadge = true, onMore = { c -> navController.navigate(categoryRoute(c)) })
-                            is FeedEntry.Tiles -> TileRow(entry, vm, startPad) { tile -> navController.navigate(categoryRoute(tile.category)) }
-                        }
-                    }
-                    if (loadingMore) item(key = "more") {
-                        Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                    }
-                }
-            }
-        }
-    }
-
-    if (showSettings) FeedSettingsDialog(vm, onDismiss = { changed ->
-        showSettings = false
-        if (changed) vm.reload()
-    })
 }
 
 // ---------------------------------------------------------------------------------------------
