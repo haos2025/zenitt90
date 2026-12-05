@@ -389,6 +389,7 @@ fun PhonePlayerScreen(
                         channels = channelsList, currentId = viewModel.currentId,
                         activeCategory = zapCategory,
                         favorites = remember { viewModel.favoriteChannelIds() },
+                        special = remember { viewModel.specialChannelIds() },
                         categoryOrder = remember { viewModel.channelCategoryOrder() },
                         onCategory = { viewModel.setZapCategory(it); lastInteraction = System.currentTimeMillis() },
                         nowPlaying = { id -> viewModel.nowPlaying(id) },

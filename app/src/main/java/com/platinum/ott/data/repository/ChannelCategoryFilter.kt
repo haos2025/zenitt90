@@ -22,14 +22,16 @@ object ChannelCategoryFilter {
     /** Категория канала; пустая или пробельная — [NO_CATEGORY]. */
     fun categoryOf(ch: ChannelUiItem): String = ch.category?.trim()?.ifBlank { null } ?: NO_CATEGORY
 
-    fun matches(raw: String, favorites: Set<String>, ch: ChannelUiItem): Boolean = when (raw) {
+    /** [special] — личный набор «Особые» (SpecialChannelsStore): категория [SPECIAL] состоит ровно из него. */
+    fun matches(raw: String, favorites: Set<String>, ch: ChannelUiItem, special: Set<String> = emptySet()): Boolean = when (raw) {
         ALL -> true
         FAV -> ch.id in favorites
-        SPECIAL -> true // список уже отобран по личному набору «Особые»
+        SPECIAL -> ch.id in special
         else -> categoryOf(ch) == raw
     }
 
-    fun predicate(raw: String, favorites: Set<String>): (ChannelUiItem) -> Boolean = { matches(raw, favorites, it) }
+    fun predicate(raw: String, favorites: Set<String>, special: Set<String> = emptySet()): (ChannelUiItem) -> Boolean =
+        { matches(raw, favorites, it, special) }
 
     /** Название для чипа/баннера. */
     fun label(raw: String): String = when (raw) {
@@ -73,9 +75,12 @@ object ChannelCategoryFilter {
      * С какой категории открыть шторку списка каналов в плеере: с активной категории переключения, если в ней
      * есть текущий канал; иначе — с категории самого канала (список открывается там, где вы «находитесь»).
      */
-    fun sheetStartCategory(active: String, channels: List<ChannelUiItem>, currentId: String, favorites: Set<String>): String {
+    fun sheetStartCategory(
+        active: String, channels: List<ChannelUiItem>, currentId: String, favorites: Set<String>,
+        special: Set<String> = emptySet()
+    ): String {
         val current = channels.firstOrNull { it.id == currentId } ?: return active
-        if (matches(active, favorites, current)) return active
+        if (matches(active, favorites, current, special)) return active
         return categoryOf(current)
     }
 

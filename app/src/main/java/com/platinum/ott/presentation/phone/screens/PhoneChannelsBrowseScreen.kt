@@ -128,7 +128,7 @@ fun PhoneChannelsBrowseScreen(
         .let { if (it == ChannelCategoryFilter.SPECIAL && specialChannels.isEmpty()) ChannelCategoryFilter.ALL else it }
     val visibleChannels = remember(subscribedChannels, specialChannels, selectedCategory, searchQuery, favorites) {
         (if (selectedCategory == ChannelCategoryFilter.SPECIAL) specialChannels else subscribedChannels)
-            .filter { ChannelCategoryFilter.matches(selectedCategory, favorites, it) }
+            .filter { ChannelCategoryFilter.matches(selectedCategory, favorites, it, specialIds) }
             .filter { ChannelNameMatcher.matchesQuery(it.canonicalName, searchQuery) }
     }
 

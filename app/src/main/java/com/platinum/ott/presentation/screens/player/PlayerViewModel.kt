@@ -1141,13 +1141,24 @@ class PlayerViewModel @Inject constructor(
         viewModelScope.launch { runCatching { channelRepository.reorder(viewIds, channelId, newIndex) } }
     }
 
-    private fun selectedCategoryFilter(): (com.platinum.ott.data.repository.ChannelUiItem) -> Boolean =
-        ChannelCategoryFilter.predicate(_zapCategory.value, favoriteChannelIds())
+    private val specialStore by lazy { com.platinum.ott.data.repository.SpecialChannelsStore(getApplication<Application>()) }
+
+    /** Личный список «Особые» — читаем каждый раз: его правят на экране «Каналы». */
+    fun specialChannelIds(): Set<String> = specialStore.ids()
+
+    private fun selectedCategoryFilter(): (com.platinum.ott.data.repository.ChannelUiItem) -> Boolean {
+        val raw = _zapCategory.value
+        val special = specialChannelIds()
+        // «Особые» опустели (канал убрали из списка) — переключаем по всем, а не по пустоте.
+        if (raw == ChannelCategoryFilter.SPECIAL && special.isEmpty()) return { true }
+        return ChannelCategoryFilter.predicate(raw, favoriteChannelIds(), special)
+    }
 
     /** Подпись для баннера: «Новости · 3 из 12». Для «Все каналы» подпись не нужна. */
     private suspend fun zapCategoryLabel(channelId: String): String? {
         val raw = _zapCategory.value
         if (raw == ChannelCategoryFilter.ALL) return null
+        if (raw == ChannelCategoryFilter.SPECIAL && specialChannelIds().isEmpty()) return null
         val all = channelRepository.getSubscribed().sortedBy { it.channelNumber }
         val (pos, total) = ChannelCategoryFilter.positionIn(all, channelId, selectedCategoryFilter()) ?: return null
         return "${ChannelCategoryFilter.label(raw)} · $pos из $total"

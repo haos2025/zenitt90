@@ -30,6 +30,7 @@ import coil.compose.AsyncImage
 import com.platinum.ott.core.platform.ZenithDimens
 import com.platinum.ott.core.platform.safeRequestFocus
 import com.platinum.ott.data.local.entity.EpgProgramEntity
+import com.platinum.ott.data.repository.ChannelCategoryFilter
 import com.platinum.ott.data.repository.ChannelUiItem
 import com.platinum.ott.domain.model.Movie
 import com.platinum.ott.presentation.screens.epg.formatHm
@@ -208,6 +209,11 @@ fun ChannelsModal(
     nowPlaying: suspend (String) -> Pair<String, Float>? = { null },
     // Перемещение канала прямо при просмотре: (id'ы показанного списка, id канала, новое место). null — без перемещения.
     onReorder: ((List<String>, String, Int) -> Unit)? = null,
+    // Личный набор «Особые» и текущая категория переключения (CH+/CH−): выбор канала из «Особых» включает
+    // переключение только внутри них, выбор из «Все каналы» — возвращает переключение по всем.
+    special: Set<String> = emptySet(),
+    activeCategory: String = ChannelCategoryFilter.ALL,
+    onCategory: ((String) -> Unit)? = null,
     onPick: (ChannelUiItem) -> Unit
 ) {
     ModalFrame(title = "Каналы", widthFraction = 0.7f) {
@@ -216,15 +222,24 @@ fun ChannelsModal(
             channels.isEmpty() -> CenterHint("Нет каналов")
             else -> {
                 val allLabel = "Все каналы"
-                val categories = remember(channels) {
-                    listOf(allLabel) + channels.mapNotNull { it.category?.takeIf { c -> c.isNotBlank() } }.distinct().sorted()
+                val specialLabel = "Особые"
+                val hasSpecial = channels.any { it.id in special }
+                val categories = remember(channels, special) {
+                    listOf(allLabel) + (if (hasSpecial) listOf(specialLabel) else emptyList()) +
+                        channels.mapNotNull { it.category?.takeIf { c -> c.isNotBlank() && c != allLabel && c != specialLabel } }.distinct().sorted()
                 }
-                var selectedCategory by remember { mutableStateOf(allLabel) }
+                var selectedCategory by remember {
+                    mutableStateOf(if (activeCategory == ChannelCategoryFilter.SPECIAL && hasSpecial) specialLabel else allLabel)
+                }
                 // Локальный порядок: при «захвате» канал сразу виден на новом месте, а сохраняется через onReorder.
                 val order = remember(channels) { mutableStateListOf<ChannelUiItem>().apply { addAll(channels) } }
                 var grabbedId by remember { mutableStateOf<String?>(null) }
                 var grabOrigin by remember { mutableIntStateOf(-1) }
-                val visible = if (selectedCategory == allLabel) order.toList() else order.filter { it.category == selectedCategory }
+                val visible = when (selectedCategory) {
+                    allLabel -> order.toList()
+                    specialLabel -> order.filter { it.id in special }
+                    else -> order.filter { it.category == selectedCategory }
+                }
                 fun grabMove(delta: Int) {
                     val id = grabbedId ?: return
                     val cur = visible.indexOfFirst { it.id == id }
@@ -306,7 +321,13 @@ fun ChannelsModal(
                                 selected = isCurrent || isGrabbed,
                                 modifier = if (ch.id == focusId) Modifier.focusRequester(focus) else Modifier,
                                 onLongClick = if (onReorder != null) { { grabbedId = ch.id; grabOrigin = visible.indexOfFirst { it.id == ch.id } } } else null,
-                                onClick = { onPick(ch) }
+                                onClick = {
+                                    if (onCategory != null) {
+                                        if (selectedCategory == specialLabel) onCategory(ChannelCategoryFilter.SPECIAL)
+                                        else if (selectedCategory == allLabel && activeCategory == ChannelCategoryFilter.SPECIAL) onCategory(ChannelCategoryFilter.ALL)
+                                    }
+                                    onPick(ch)
+                                }
                             ) {
                                 Text("${ch.channelNumber}", color = ZenithOnSurface.copy(alpha = 0.5f), modifier = Modifier.width(44.dp))
                                 Box(Modifier.size(34.dp).clip(ZenithShapeSmall).background(ZenithOnSurface.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) {

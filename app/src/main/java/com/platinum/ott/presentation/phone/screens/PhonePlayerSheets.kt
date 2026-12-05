@@ -46,6 +46,7 @@ fun PhoneChannelsSheet(
     currentId: String,
     activeCategory: String = ChannelCategoryFilter.ALL,
     favorites: Set<String> = emptySet(),
+    special: Set<String> = emptySet(),
     categoryOrder: List<String> = emptyList(),
     onCategory: (String) -> Unit = {},
     nowPlaying: suspend (String) -> Pair<String, Float>? = { null },
@@ -62,11 +63,14 @@ fun PhoneChannelsSheet(
             var query by remember { mutableStateOf("") }
             // Категории: те же, что на экране «Каналы». Выбор чипа сразу становится категорией переключения (CH+/CH−).
             val categories = remember(channels, categoryOrder) { ChannelCategoryFilter.categoriesOf(channels, categoryOrder) }
-            var viewCategory by remember { mutableStateOf(ChannelCategoryFilter.sheetStartCategory(activeCategory, channels, currentId, favorites)) }
+            var viewCategory by remember { mutableStateOf(ChannelCategoryFilter.sheetStartCategory(activeCategory, channels, currentId, favorites, special)) }
             val shown = ChannelCategoryFilter.resolve(viewCategory, categories)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(ZenithDimens.paddingS), modifier = Modifier.fillMaxWidth()) {
                 item("all") { FilterChip(selected = shown == ChannelCategoryFilter.ALL, onClick = { viewCategory = ChannelCategoryFilter.ALL; onCategory(ChannelCategoryFilter.ALL) }, label = { Text("Все", maxLines = 1) }) }
                 item("fav") { FilterChip(selected = shown == ChannelCategoryFilter.FAV, onClick = { viewCategory = ChannelCategoryFilter.FAV; onCategory(ChannelCategoryFilter.FAV) }, label = { Text("★ Избранные", maxLines = 1) }) }
+                if (channels.any { it.id in special }) item("special") {
+                    FilterChip(selected = shown == ChannelCategoryFilter.SPECIAL, onClick = { viewCategory = ChannelCategoryFilter.SPECIAL; onCategory(ChannelCategoryFilter.SPECIAL) }, label = { Text("Особые", maxLines = 1) })
+                }
                 items(categories, key = { "c_" + it.name }) { c ->
                     FilterChip(selected = shown == c.name, onClick = { viewCategory = c.name; onCategory(c.name) }, label = { Text(c.name, maxLines = 1) })
                 }
@@ -87,8 +91,8 @@ fun PhoneChannelsSheet(
             )
             Spacer(Modifier.height(ZenithDimens.paddingS))
             // Поиск понимает кириллицу и латиницу («sts» находит «СТС») и работает внутри выбранной категории.
-            val list = remember(channels, query, shown, favorites) {
-                val inCategory = channels.filter { ChannelCategoryFilter.matches(shown, favorites, it) }
+            val list = remember(channels, query, shown, favorites, special) {
+                val inCategory = channels.filter { ChannelCategoryFilter.matches(shown, favorites, it, special) }
                 inCategory.sortedBy { it.channelNumber }.filter { ChannelNameMatcher.matchesQuery(it.canonicalName, query) }
             }
             if (list.isEmpty()) {

@@ -516,6 +516,9 @@ fun PlayerScreen(
                         channels = channelsList, currentId = viewModel.currentId,
                         nowPlaying = { id -> viewModel.nowPlaying(id) },
                         onReorder = { ids, id, to -> viewModel.reorderChannel(ids, id, to) },
+                        special = remember { viewModel.specialChannelIds() },
+                        activeCategory = viewModel.zapCategory.value,
+                        onCategory = { viewModel.setZapCategory(it) },
                         onPick = { c -> modal = PlayerModal.NONE; selectedAction = null; viewModel.switchToChannel(c) }
                     )
                     PlayerModal.PROGRAM -> ProgramModal(
