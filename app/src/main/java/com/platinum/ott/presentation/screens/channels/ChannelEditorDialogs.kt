@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.MergeType
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Source
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.VerticalAlignBottom
@@ -386,7 +387,7 @@ internal fun ChannelEditorDialog(
             TvActionCell(
                 if (isSpecial) "Убрать из «Особых»" else "В «Особые» (18+, мода)",
                 onClick = onToggleSpecial,
-                icon = androidx.compose.material.icons.Icons.Default.Star,
+                icon = Icons.Default.Star,
                 selected = isSpecial,
                 hint = "Личный список, который ты ведёшь сам"
             )
