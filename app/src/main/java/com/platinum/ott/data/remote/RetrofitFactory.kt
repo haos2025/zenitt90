@@ -31,8 +31,8 @@ object RetrofitFactory {
         extraInterceptors.forEach { builder.addInterceptor(it) }
         return builder.build()
     }
-    fun createApi(client: OkHttpClient): ZenithApiService =
-        Retrofit.Builder().baseUrl(ZENITH_BASE_URL).client(client)
+    fun createApi(client: OkHttpClient, baseUrl: String = ZENITH_BASE_URL): ZenithApiService =
+        Retrofit.Builder().baseUrl(baseUrl).client(client)
             .addConverterFactory(GsonConverterFactory.create()).build().create(ZenithApiService::class.java)
     fun createFeedApi(client: OkHttpClient): com.platinum.ott.feed.FeedApi =
         Retrofit.Builder().baseUrl("https://api.themoviedb.org/3/").client(client)

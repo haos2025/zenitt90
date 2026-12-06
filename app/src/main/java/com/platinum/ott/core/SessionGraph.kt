@@ -63,6 +63,9 @@ class SessionGraph @Inject constructor(
     lateinit var hiddenChannelsStore: HiddenChannelsStore; private set
     // Настройки показа плейлистов на главной (экран «Мой плейлист → Настройки на главной»).
     lateinit var homeSourceStore: HomeSourceStore; private set
+    lateinit var webCatalogStore: com.platinum.ott.data.repository.WebCatalogStore; private set
+    // Все каталоги «Веб-архива» (главный и дополнительные): провайдеры Zenith / Archive.org / JSON-лента.
+    lateinit var catalogHub: com.platinum.ott.data.catalog.CatalogHub; private set
     lateinit var channelPolicy: ChannelPolicy; private set
     lateinit var parentalControl: ParentalControl; private set
     // Ручные правки каналов (категория, номер, порядок категорий), которые обновление источника не затирает.
@@ -133,8 +136,11 @@ class SessionGraph @Inject constructor(
 
     fun initAuth() {
         val timeoutSeconds = networkPreferences.getTimeoutSeconds().toLong()
-        val okHttpClient = RetrofitFactory.createOkHttpClient(authPreferences, timeoutSeconds = timeoutSeconds)
+        // Настройки веб-архива: адрес сервера каталога подменяется на лету (только запросы каталога).
+        webCatalogStore = com.platinum.ott.data.repository.WebCatalogStore(appContext)
+        val okHttpClient = RetrofitFactory.createOkHttpClient(authPreferences, com.platinum.ott.data.remote.WebCatalogUrlInterceptor(webCatalogStore), timeoutSeconds = timeoutSeconds)
         val api = RetrofitFactory.createApi(okHttpClient)
+        catalogHub = com.platinum.ott.data.catalog.CatalogHub(webCatalogStore, api, okHttpClient)
         channelUserEditsStore = ChannelUserEditsStore(appContext)
         hiddenChannelsStore = HiddenChannelsStore(appContext)
         homeSourceStore = HomeSourceStore(appContext)
@@ -162,7 +168,7 @@ class SessionGraph @Inject constructor(
             channelMatchingRepository.subscribeAll()
         }
         playlistRepository = PlaylistRepository(database.playlistSourceDao(), database.playlistMovieDao(), playlistSourceRepository)
-        movieRepository = MovieRepositoryImpl(api, database.movieDao(), playlistRepository)
+        movieRepository = MovieRepositoryImpl(api, database.movieDao(), playlistRepository, webCatalogStore, catalogHub)
         val tmdbClient = RetrofitFactory.createOkHttpClient(authPreferences, TmdbInterceptor(), timeoutSeconds = timeoutSeconds)
         tmdbApi = RetrofitFactory.createTmdbApi(tmdbClient)
         tmdbRepository = TmdbRepositoryImpl(tmdbApi, database.metadataDao())
@@ -186,7 +192,7 @@ class SessionGraph @Inject constructor(
             database.syncTombstoneDao(), authPreferences
         )
         appScope.launch { pluginManager.loadAllEnabled() }
-        getPlayableUrlUseCase = GetPlayableUrlUseCase(scriptProvider, api, playlistRepository, pluginManager, getMovieByIdUseCase, database.channelDao(), database.channelStreamDao(), database.playlistSourceDao())
+        getPlayableUrlUseCase = GetPlayableUrlUseCase(scriptProvider, api, playlistRepository, pluginManager, getMovieByIdUseCase, database.channelDao(), database.channelStreamDao(), database.playlistSourceDao(), catalogHub)
         searchMoviesUseCase = SearchMoviesUseCase(movieRepository)
         cacheManagementUseCase = CacheManagementUseCase(appContext, database.movieDao(), database.playlistMovieDao(), database.metadataDao())
         otaUpdateUseCase = OtaUpdateUseCase(scriptProvider, api)

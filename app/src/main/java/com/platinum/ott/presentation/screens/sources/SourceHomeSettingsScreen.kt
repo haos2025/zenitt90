@@ -145,7 +145,7 @@ fun SourceHomeSettingsScreen(onBack: () -> Unit, viewModel: SourceHomeSettingsVi
 }
 
 @Composable
-private fun TvRoundButton(icon: ImageVector, description: String, onClick: () -> Unit, size: androidx.compose.ui.unit.Dp = 56.dp) {
+internal fun TvRoundButton(icon: ImageVector, description: String, onClick: () -> Unit, size: androidx.compose.ui.unit.Dp = 56.dp) {
     var focused by remember { mutableStateOf(false) }
     val accent = MaterialTheme.colorScheme.primary
     Box(
@@ -161,7 +161,7 @@ private fun TvRoundButton(icon: ImageVector, description: String, onClick: () ->
 }
 
 @Composable
-private fun TvChip(text: String, selected: Boolean, onClick: () -> Unit) {
+internal fun TvChip(text: String, selected: Boolean, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val accent = MaterialTheme.colorScheme.primary
     val shape = RoundedCornerShape(50)
@@ -179,7 +179,7 @@ private fun TvChip(text: String, selected: Boolean, onClick: () -> Unit) {
 
 /** Переключатель по макету: дорожка 60×34, акцент при включении. */
 @Composable
-private fun TvToggle(checked: Boolean, onClick: (() -> Unit)?, focusable: Boolean = true) {
+internal fun TvToggle(checked: Boolean, onClick: (() -> Unit)?, focusable: Boolean = true) {
     var focused by remember { mutableStateOf(false) }
     val accent = MaterialTheme.colorScheme.primary
     val shape = RoundedCornerShape(17.dp)
@@ -195,7 +195,7 @@ private fun TvToggle(checked: Boolean, onClick: (() -> Unit)?, focusable: Boolea
 
 /** Строка настройки: заголовок, подсказка, справа переключатель (checked) или значение (value). Нажатие — переключить / сменить значение. */
 @Composable
-private fun TvSettingRow(
+internal fun TvSettingRow(
     label: String, hint: String?, onClick: () -> Unit, modifier: Modifier = Modifier,
     checked: Boolean? = null, value: String? = null
 ) {

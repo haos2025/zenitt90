@@ -78,7 +78,9 @@ class GetPlayableUrlUseCase(
     // username/password источника, см. executeChannelCatchup()); live-ветка
     // (executeChannelFallback()) его не трогает, ChannelStreamEntity.streamUrl
     // и так уже полный.
-    private val playlistSourceDao: PlaylistSourceDao
+    private val playlistSourceDao: PlaylistSourceDao,
+    // Каталоги «Веб-архива» кроме главного на сервере Zenith (Archive.org напрямую, JSON-лента, дополнительные каталоги).
+    private val catalogHub: com.platinum.ott.data.catalog.CatalogHub? = null
 ) {
     companion object {
         private val ZENITH_BACKEND_PREFIXES = setOf("yt", "ia")
@@ -122,6 +124,11 @@ class GetPlayableUrlUseCase(
         // Ищем маркер типа как подстроку, а не только как первый сегмент —
         // покрывает и старый голый формат (на случай ещё не мигрированных
         // записей), и новый с UUID источника впереди.
+        // Тайтл из каталога, который ведёт хаб: потоки берёт его провайдер. Каталог удалён — потоков нет.
+        if (catalogHub != null) {
+            if (catalogHub.routeOf(movieId) != null) return@withContext catalogHub.streams(movieId)
+            if (catalogHub.isOrphan(movieId)) return@withContext emptyList()
+        }
         val isPlaylist = PLAYLIST_PREFIXES.any { movieId.startsWith("${it}_") || movieId.contains("_${it}_") }
         val isBackend = ZENITH_BACKEND_PREFIXES.any { movieId.startsWith("${it}_") || movieId.contains("_${it}_") }
         val isChannel = movieId.startsWith(CHANNEL_PREFIX)

@@ -38,6 +38,7 @@ class SearchViewModel @Inject constructor(
 ) : ViewModel() {
     private val searchMovies = sessionGraph.searchMoviesUseCase
     private val getPlaylistCatalog = sessionGraph.getPlaylistCatalogUseCase
+    private val webStore = sessionGraph.webCatalogStore
 
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query
@@ -104,7 +105,10 @@ class SearchViewModel @Inject constructor(
             .toList()
         val playlistMatches = exactMatches + fuzzyMatches
 
-        searchMovies.execute(q)
+        // Каталоги веб-архива (главный и дополнительные): выключенные или исключённые из поиска не показываются,
+        // у каждого тайтла применяются фильтры его собственного каталога.
+        val backendResult: Result<List<Movie>> = searchMovies.execute(q).map { list -> list.filter { webStore.allowsInSearch(it) } }
+        backendResult
             .onSuccess { backendMatches ->
                 val combined = (backendMatches + playlistMatches).distinctBy { it.id }
                 _uiState.value = if (combined.isEmpty()) SearchUiState.Success(emptyList()) else SearchUiState.Success(combined)

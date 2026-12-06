@@ -173,6 +173,8 @@ class PlayerViewModel @Inject constructor(
     /** Читается один раз при открытии плеера (настройка меняется только в Настройках). */
     val overlaySettings: PlayerOverlaySettings = interfacePreferences.playerOverlaySettings()
     private val getPlayableUrl = sessionGraph.getPlayableUrlUseCase
+    // Настройки веб-архива: запасной сервер archive.org при ошибке воспроизведения можно выключить.
+    private val webCatalogStore = sessionGraph.webCatalogStore
     private val getMovie = sessionGraph.getMovieByIdUseCase
     private val watchHistory = sessionGraph.watchHistoryUseCase
     // Next/Previous episode (см. loadMovie()) — переиспользует тот же
@@ -465,7 +467,7 @@ class PlayerViewModel @Inject constructor(
                     // отправить на тот же неисправный узел.
                     current != null && triedUrl != null && isTransientNetworkError &&
                         triedUrl.contains("archive.org", ignoreCase = true) &&
-                        archiveMirrorAttempts < MAX_ARCHIVE_MIRROR_ATTEMPTS -> {
+                        archiveMirrorAttempts < MAX_ARCHIVE_MIRROR_ATTEMPTS && webCatalogStore.get().mirrorFallback -> {
                         archiveMirrorAttempts++
                         val failedHost = runCatching { java.net.URI(triedUrl).host }.getOrNull()
                         if (failedHost != null) triedArchiveHosts += failedHost
@@ -949,6 +951,12 @@ class PlayerViewModel @Inject constructor(
                         movieId.startsWith("m3u_") || movieId.contains("_m3u_") ||
                             movieId.startsWith("xt_") || movieId.contains("_xt_") ->
                             "нет ссылки в собственном плейлисте (не найден элемент или пуст streamUrl — источник стоит обновить в Настройках)"
+                        // Каталоги веб-архива: Archive.org напрямую, JSON-лента, дополнительные каталоги.
+                        com.platinum.ott.domain.ContentIdKind.webCatalogIdOf(movieId)?.let { cid -> webCatalogStore.catalog(cid) }
+                            ?.let { !it.usesZenithClassicPath } == true ->
+                            "каталог «${webCatalogStore.ownerOf(movieId)?.name.orEmpty()}» не отдал ссылку на видео (у тайтла нет подходящих файлов или ссылка устарела)"
+                        com.platinum.ott.domain.ContentIdKind.webCatalogIdOf(movieId) != null && webCatalogStore.ownerOf(movieId) == null ->
+                            "каталог этого тайтла удалён из настроек"
                         movieId.startsWith("yt_") || movieId.contains("_yt_") ||
                             movieId.startsWith("ia_") || movieId.contains("_ia_") ->
                             "backend и подключённые плагины не нашли поток"

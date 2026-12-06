@@ -66,9 +66,10 @@ class MovieSearchProvider : ContentProvider() {
             // скорее всего, получил бы системный ANR) на каждую введённую
             // букву, пока бэкенд просыпается. 400мс — достаточно для тёплого
             // бэкенда, но не даёт замереть системному поиску, если он спит.
-            val movies = runBlocking {
+            val webStore = sessionGraph.webCatalogStore
+            val movies = (runBlocking {
                 withTimeoutOrNull(400) { sessionGraph.searchMoviesUseCase.execute(q).getOrDefault(emptyList()) }
-            } ?: emptyList()
+            } ?: emptyList()).filter { webStore.allowsInSearch(it, system = true) }
             movies.take(20).forEachIndexed { index, movie ->
                 // zenith://detail?id=... — тот же deep-link формат, что уже
                 // обрабатывается MainActivity.kt для zenith://player, просто

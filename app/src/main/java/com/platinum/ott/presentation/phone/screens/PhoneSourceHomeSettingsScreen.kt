@@ -136,7 +136,7 @@ fun PhoneSourceHomeSettingsScreen(navController: NavHostController, viewModel: S
 }
 
 @Composable
-private fun SwitchRow(label: String, hint: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SwitchRow(label: String, hint: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
     Column {
         Row(
             Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(vertical = 12.dp),
@@ -154,7 +154,7 @@ private fun SwitchRow(label: String, hint: String?, checked: Boolean, onChange: 
 }
 
 @Composable
-private fun ValueRow(label: String, value: String, onClick: () -> Unit) {
+internal fun ValueRow(label: String, value: String, onClick: () -> Unit) {
     Column {
         Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(label, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = ZenithOnSurface, modifier = Modifier.weight(1f))

@@ -171,6 +171,13 @@ fun PhoneDetailScreen(movieId: String, navController: NavHostController, seriesI
                         }
                     })
                 }
+                if (!state.tmdbOnly && com.platinum.ott.domain.ContentIdKind.isWebCatalogContent(movieId)) {
+                    androidx.compose.material3.TextButton(onClick = {
+                        viewModel.hideFromWebArchive(movieId, state.movie.title)
+                        Toast.makeText(context, "Скрыто из веб-архива. Вернуть: Источники → Веб-архив", Toast.LENGTH_LONG).show()
+                        navController.popBackStack()
+                    }) { Text("Скрыть из веб-архива") }
+                }
                 // Карусель актёров (п.4) — как на TV, не рисуется, если пусто.
                 if (state.metadata?.cast?.isNotEmpty() == true) {
                     Spacer(Modifier.height(ZenithDimens.paddingM))

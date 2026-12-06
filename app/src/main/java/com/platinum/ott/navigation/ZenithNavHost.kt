@@ -69,9 +69,32 @@ fun ZenithNavHost(startDestination: String, isTV: Boolean, modifier: Modifier = 
                 if (isTV) SourcesScreen(
                     onBackPressed = { navController.popBackStack() },
                     onAddSourceClick = { navController.navigate("add_source") },
-                    onOpenHomeSettings = { id -> navController.navigate("source_home?sourceId=$id") }
+                    onOpenHomeSettings = { id -> navController.navigate("source_home?sourceId=$id") },
+                    onOpenWebCatalog = { navController.navigate("web_catalog_settings") },
+                    onOpenWebCatalogs = { navController.navigate("web_catalogs") }
                 )
                 else PhoneSourcesScreen(navController, onAddSourceClick = { navController.navigate("add_source") })
+            }
+        }
+        // «Источники → Веб-архив»: каталог с сервера Zenith — включение, адрес сервера, ряды, фильтры, скрытые тайтлы.
+        // catalogId не задан — главный каталог; «wc2», «wc3»… — дополнительные.
+        composable(
+            route = "web_catalog_settings?catalogId={catalogId}",
+            arguments = listOf(navArgument("catalogId") { type = NavType.StringType; nullable = true; defaultValue = null })
+        ) {
+            TvMenu(isTV, navController) {
+                if (isTV) com.platinum.ott.presentation.screens.sources.WebCatalogSettingsScreen(onBack = { navController.popBackStack() })
+                else com.platinum.ott.presentation.phone.screens.PhoneWebCatalogSettingsScreen(navController)
+            }
+        }
+        // «Источники → Дополнительные каталоги»: список, добавление, порядок.
+        composable("web_catalogs") {
+            TvMenu(isTV, navController) {
+                if (isTV) com.platinum.ott.presentation.screens.sources.WebCatalogsScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpen = { id -> navController.navigate("web_catalog_settings?catalogId=$id") }
+                )
+                else com.platinum.ott.presentation.phone.screens.PhoneWebCatalogsScreen(navController)
             }
         }
         // «Мой плейлист → Настройки на главной» (из меню «⋮» источника): показ источника, ряды, группы.

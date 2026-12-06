@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -13,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -63,6 +65,8 @@ fun PhoneSourcesScreen(
             filter = filter,
             onAddSourceClick = onAddSourceClick,
             onOpenHomeSettings = { id -> navController.navigate("source_home?sourceId=$id") },
+            onOpenWebCatalog = if (filter == SourceFilter.CHANNELS) null else ({ navController.navigate("web_catalog_settings") }),
+            onOpenWebCatalogs = { navController.navigate("web_catalogs") },
             modifier = Modifier.padding(padding),
             viewModel = viewModel
         )
@@ -75,6 +79,9 @@ fun PhoneSourcesList(
     filter: SourceFilter,
     onAddSourceClick: () -> Unit,
     onOpenHomeSettings: (String) -> Unit = {},
+    // «Веб-архив» — закреплённая карточка каталога (null — не показывать).
+    onOpenWebCatalog: (() -> Unit)? = null,
+    onOpenWebCatalogs: () -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: SourcesViewModel = hiltViewModel()
 ) {
@@ -105,6 +112,8 @@ fun PhoneSourcesList(
             item(key = "add") {
                 Button(onClick = onAddSourceClick, modifier = Modifier.fillMaxWidth()) { Text("Добавить источник") }
             }
+            if (onOpenWebCatalog != null) item(key = "web_catalog") { PhoneWebCatalogCard(onOpenSettings = onOpenWebCatalog) }
+            if (onOpenWebCatalog != null) item(key = "web_catalogs") { PhoneWebCatalogsEntryCard(onOpen = onOpenWebCatalogs) }
             if (sources.isEmpty()) {
                 item(key = "empty") {
                     Text(
@@ -240,4 +249,62 @@ private fun statusColor(enabled: Boolean, lastRefreshStatus: String?): Color = w
     lastRefreshStatus == null -> ZenithWarning
     lastRefreshStatus == "ok" -> ZenithSuccess
     else -> ZenithError
+}
+
+/** Закреплённая карточка «Веб-архив»: каталог с сервера Zenith. Переключатель — включить/выключить, шестерёнка — настройки. */
+@Composable
+private fun PhoneWebCatalogCard(onOpenSettings: () -> Unit, viewModel: WebCatalogSettingsViewModel = hiltViewModel()) {
+    val cfg by viewModel.config.collectAsStateWithLifecycle()
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(ZenithDimens.paddingM).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(10.dp).background(statusColor(cfg.enabled, "ok"), CircleShape))
+            Spacer(Modifier.width(ZenithDimens.paddingM))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        cfg.name, style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Spacer(Modifier.width(ZenithDimens.paddingS))
+                    Text(
+                        "КАТАЛОГ", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1, softWrap = false,
+                        modifier = Modifier
+                            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f), androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+                Text(
+                    when {
+                        !cfg.enabled -> "Выключен — не загружается и не ищется"
+                        cfg.type == com.platinum.ott.data.repository.CatalogType.ZENITH && cfg.isDefaultUrl -> "Сервер Zenith • Archive.org, YouTube"
+                        else -> cfg.type.title + " • " + cfg.sourceSummary
+                    },
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(checked = cfg.enabled, onCheckedChange = { v -> viewModel.update { it.copy(enabled = v) } })
+            IconButton(onClick = onOpenSettings) { Icon(Icons.Default.Settings, "Настройки веб-архива") }
+        }
+    }
+}
+
+/** Закреплённая карточка «Дополнительные каталоги»: сколько подключено и включено; открывает список. */
+@Composable
+private fun PhoneWebCatalogsEntryCard(onOpen: () -> Unit, viewModel: com.platinum.ott.presentation.screens.sources.WebCatalogsViewModel = hiltViewModel()) {
+    val extras by viewModel.extras.collectAsStateWithLifecycle()
+    Card(modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen)) {
+        Row(Modifier.padding(ZenithDimens.paddingM).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Дополнительные каталоги", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    if (extras.isEmpty()) "Не добавлены • Archive.org напрямую, JSON-лента, свой сервер"
+                    else "Подключено: ${extras.size} • включено: ${extras.count { it.enabled }}",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            IconButton(onClick = onOpen) { Icon(Icons.Default.Settings, "Дополнительные каталоги") }
+        }
+    }
 }

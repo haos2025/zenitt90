@@ -17,7 +17,11 @@ import kotlinx.coroutines.withContext
 class MovieRepositoryImpl(
     private val api: ZenithApiService,
     private val dao: MovieDao,
-    private val playlistRepository: PlaylistRepository
+    private val playlistRepository: PlaylistRepository,
+    // Настройки веб-архива: выключен — запросы каталога на сервер не уходят (null — без настроек, как раньше).
+    private val webCatalog: WebCatalogStore? = null,
+    // Каталоги кроме главного на сервере Zenith (Archive.org напрямую, JSON-лента, дополнительные).
+    private val hub: com.platinum.ott.data.catalog.CatalogHub? = null
 ) : MovieRepository {
     private val cacheMutex = Mutex()
     private val CACHE_TTL = 10 * 60 * 1000L
@@ -41,8 +45,15 @@ class MovieRepositoryImpl(
     // (Room не хранит totalPages как метаданные страницы).
     private var lastKnownTotalPages: Int = 1
 
+    override suspend fun clearCatalogCache() { withContext(Dispatchers.IO) { runCatching { dao.clearAll() } } }
+
     override suspend fun getCatalog(page: Int, genre: String?): Result<CatalogPage> = cacheMutex.withLock {
         withContext(Dispatchers.IO) {
+            // Веб-архив выключен в настройках — на сервер не ходим, каталог пуст.
+            if (webCatalog?.get()?.enabled == false) return@withContext Result.success(emptyList<Movie>().toPage(page, 1, 0))
+            // Главный каталог другого типа (Archive.org напрямую, JSON-лента) — через провайдер, без кэша сервера Zenith.
+            val main = webCatalog?.get()
+            if (main != null && hub != null && !main.usesZenithClassicPath) return@withContext hub.page(main, page, genre)
             try {
                 val cached = dao.getPage(20, (page - 1) * 20)
                 val total = dao.getTotalCount()
@@ -98,13 +109,30 @@ class MovieRepositoryImpl(
             return@withContext fromPlaylist?.let { Result.success(it) }
                 ?: Result.failure(Exception("Канал не найден в плейлисте"))
         }
+        if (hub != null) {
+            if (hub.routeOf(id) != null) return@withContext hub.movie(id)
+            if (hub.isOrphan(id)) return@withContext Result.failure(Exception("Этот каталог удалён из настроек"))
+        }
         try { Result.success(api.getMovieById(id).toDomain().also { dao.upsert(it.toEntity()) }) }
         catch (e: Exception) { dao.getById(id)?.let { Result.success(it.toDomain()) } ?: Result.failure(e) }
     }
 
+    /**
+     * Главный каталог + дополнительные (включённые и участвующие в поиске). Какие результаты показать, решает вызывающий:
+     * [WebCatalogStore.allowsInSearch] учитывает настройки того каталога, которому принадлежит тайтл.
+     */
     override suspend fun searchMovies(query: String): Result<List<Movie>> = withContext(Dispatchers.IO) {
-        try { Result.success(api.searchMovies(query).map { it.toDomain() }) }
-        catch (e: Exception) { val c = dao.search(query); if (c.isNotEmpty()) Result.success(c.map { it.toDomain() }) else Result.failure(e) }
+        val main = webCatalog?.get()
+        val extras = hub?.searchExtras(query).orEmpty()
+        val mainWanted = main == null || (main.enabled && (main.inSearch || main.inSystemSearch))
+        val mainResult: Result<List<Movie>> = when {
+            !mainWanted -> Result.success(emptyList())
+            main != null && hub != null && !main.usesZenithClassicPath -> hub.searchMain(query)
+            else -> try { Result.success(api.searchMovies(query).map { it.toDomain() }) }
+                catch (e: Exception) { val c = dao.search(query); if (c.isNotEmpty()) Result.success(c.map { it.toDomain() }) else Result.failure(e) }
+        }
+        // Сбой главного каталога не прячет найденное в дополнительных.
+        if (mainResult.isFailure && extras.isNotEmpty()) Result.success(extras) else mainResult.map { it + extras }
     }
 
     private fun List<Movie>.toPage(page: Int, totalPages: Int, totalItems: Int) = CatalogPage(this, page, totalPages.coerceAtLeast(1), totalItems)

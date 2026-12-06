@@ -195,6 +195,11 @@ class DetailViewModel @Inject constructor(
         }
     }
 
+    /** «Скрыть из веб-архива»: тайтл пропадает из рядов, поиска и «Продолжить» своего каталога; вернуть — Источники → Веб-архив. */
+    fun hideFromWebArchive(movieId: String, title: String) {
+        sessionGraph.webCatalogStore.hideTitle(movieId, title)
+    }
+
     // Флаг "аниме" осмысленен только для уже добавленной в избранное записи —
     // UI отключает кнопку, если !isFavorite (см. DetailScreen.kt).
     fun setAnime(movieId: String, isAnime: Boolean) {

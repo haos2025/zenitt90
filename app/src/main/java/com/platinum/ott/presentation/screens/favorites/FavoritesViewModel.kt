@@ -7,6 +7,7 @@ import com.platinum.ott.data.local.entity.FolderEntity
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -15,7 +16,15 @@ import javax.inject.Inject
 class FavoritesViewModel @Inject constructor(
     private val sessionGraph: SessionGraph
 ) : ViewModel() {
-    val favorites = sessionGraph.favoritesUseCase.getAllFavorites()
+    // Записи веб-архива скрыты, пока он (или его часть: Archive.org / YouTube) выключен в настройках.
+    // Каталог удалён из настроек — записи остаются видны (их можно убрать из избранного вручную).
+    val favorites = combine(sessionGraph.favoritesUseCase.getAllFavorites(), sessionGraph.webCatalogStore.catalogs) { list, catalogs ->
+        list.filter { f ->
+            val cid = com.platinum.ott.domain.ContentIdKind.webCatalogIdOf(f.contentId) ?: return@filter true
+            val cfg = catalogs.firstOrNull { it.id == cid } ?: return@filter true
+            cfg.enabled && cfg.allowsKind(f.contentId)
+        }
+    }
     val folders = sessionGraph.favoritesUseCase.getAllFolders()
 
     // Постеры для СТАРЫХ записей, сохранённых с пустым poster: берём из кэша метаданных TMDB

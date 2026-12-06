@@ -313,6 +313,11 @@ fun DetailScreen(movieId: String, onPlayClick: () -> Unit, onBackPressed: () -> 
                                             else -> showAddFavoriteDialog = true
                                         }
                                     })
+                                    if (!state.tmdbOnly && com.platinum.ott.domain.ContentIdKind.isWebCatalogContent(movieId)) Button(onClick = {
+                                        viewModel.hideFromWebArchive(movieId, state.movie.title)
+                                        Toast.makeText(context, "Скрыто из веб-архива. Вернуть: Источники → Веб-архив", Toast.LENGTH_LONG).show()
+                                        onBackPressed()
+                                    }) { Text("Скрыть из веб-архива") }
                                 }
                                 if (series != null) {
                                     val seasonsCount = series.episodes.mapNotNull { it.seasonNumber }.distinct().size

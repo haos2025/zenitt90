@@ -122,14 +122,16 @@ fun PhoneHomeScreen(
 
     val genrePriority = viewModel.genrePriority
     val homeSettings by viewModel.homeSettings.collectAsStateWithLifecycle()
+    val webCatalog by viewModel.webCatalog.collectAsStateWithLifecycle()
+    val extraCatalogs by viewModel.extraCatalogs.collectAsStateWithLifecycle()
     val sourceLabels = viewModel.sourceLabels
-    val blocks = remember(uiState, continueWatching, schedule, entries, mode, filter, genrePriority, feedLoading, homeSettings, sourceLabels) {
+    val blocks = remember(uiState, continueWatching, schedule, entries, mode, filter, genrePriority, feedLoading, homeSettings, sourceLabels, webCatalog, extraCatalogs) {
         buildHomeBlocks(
             uiState, continueWatching, schedule, entries, mode, filter, genrePriority, feedLoading,
             onRetryCatalog = { viewModel.loadCatalog() },
             onSources = { navController.navigate("sources") },
             onRetryFeed = { feedVm.reload() },
-            sources = HomeSources(homeSettings, sourceLabels)
+            sources = HomeSources(homeSettings, sourceLabels, webCatalog, extraCatalogs) { viewModel.loadExtras() }
         )
     }
 

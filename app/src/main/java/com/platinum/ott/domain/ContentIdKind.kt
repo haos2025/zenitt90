@@ -26,5 +26,25 @@ object ContentIdKind {
      * и слепой TMDB-поиск по нему давал бы случайные неверные совпадения.
      */
     fun isZenithBackendContent(id: String): Boolean =
-        ZENITH_BACKEND_PREFIXES.any { id.startsWith("${it}_") || id.contains("_${it}_") }
+        !EXTRA_CATALOG.containsMatchIn(id) && ZENITH_BACKEND_PREFIXES.any { id.startsWith("${it}_") || id.contains("_${it}_") }
+
+    // Дополнительные каталоги («Источники → Веб-архив → Каталоги»): id вида «wc2_<id в каталоге>».
+    // Подбор метаданных TMDB по названию для них не делается — это чужие каталоги, как и свои плейлисты.
+    private val EXTRA_CATALOG = Regex("^(wc\\d+)_")
+    /** Идентификатор главного каталога (в нём id без префикса: ia_…, yt_…, wf_…). */
+    const val MAIN_CATALOG_ID = "web_archive"
+
+    /**
+     * Какому каталогу принадлежит запись: «wc2» — дополнительному (по префиксу), «web_archive» — главному
+     * (ia_/yt_ с сервера или Archive.org, wf_ из JSON-ленты), null — не запись каталога (плейлист, канал, TMDB).
+     */
+    fun webCatalogIdOf(id: String): String? {
+        EXTRA_CATALOG.find(id)?.let { return it.groupValues[1] }
+        return if (id.startsWith("wf_") || isZenithBackendContent(id)) MAIN_CATALOG_ID else null
+    }
+
+    fun isWebCatalogContent(id: String): Boolean = webCatalogIdOf(id) != null
+
+    /** Убирает префикс дополнительного каталога: «wc2_ia_x» → «ia_x» (для главного каталога id не меняется). */
+    fun rawCatalogId(id: String): String = EXTRA_CATALOG.find(id)?.let { id.substring(it.value.length) } ?: id
 }

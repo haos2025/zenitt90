@@ -15,10 +15,23 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+
+/** Дополнительный каталог на главной: его настройки, загруженные тайтлы первой страницы, ошибка и признак загрузки. */
+data class ExtraCatalogData(
+    val config: com.platinum.ott.data.repository.WebCatalogConfig,
+    val movies: List<Movie> = emptyList(),
+    val error: String? = null,
+    val loading: Boolean = false
+)
 
 @HiltViewModel
 class HomeViewModel @Inject constructor(
@@ -26,6 +39,20 @@ class HomeViewModel @Inject constructor(
 ) : ViewModel() {
     private val getCatalog = sessionGraph.getCatalogUseCase
     private val getPlaylistCatalog = sessionGraph.getPlaylistCatalogUseCase
+    // Настройки веб-архива (Источники → Веб-архив): включён ли, какие ряды и жанры показывать.
+    private val webStore = sessionGraph.webCatalogStore
+    val webCatalog: StateFlow<com.platinum.ott.data.repository.WebCatalogConfig> = webStore.state
+    private val catalogHub = sessionGraph.catalogHub
+
+    // Дополнительные каталоги: каждый грузится сам по себе (первая страница), сбой одного не трогает остальные.
+    private val extraLoaded = MutableStateFlow<Map<String, ExtraCatalogData>>(emptyMap())
+    val extraCatalogs: StateFlow<List<ExtraCatalogData>> =
+        kotlinx.coroutines.flow.combine(webStore.catalogs, extraLoaded) { cfgs, loaded ->
+            cfgs.drop(1).map { cfg ->
+                val l = loaded[cfg.id]
+                ExtraCatalogData(cfg, l?.movies.orEmpty(), l?.error, l?.loading ?: false)
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     private val tmdbRepository = sessionGraph.tmdbRepository
     private val watchHistoryUseCase = sessionGraph.watchHistoryUseCase
     private val favoritesUseCase = sessionGraph.favoritesUseCase
@@ -119,6 +146,47 @@ class HomeViewModel @Inject constructor(
 
     init { loadCatalog() }
 
+    // Веб-архив включили/выключили, сменили тип, адрес или ряды — каталог перезагружается сразу, без перезапуска.
+    init {
+        viewModelScope.launch {
+            webStore.state.map { c -> listOf(c.enabled, c.type, c.url, c.feedUrl, c.perRow, c.rows) }.distinctUntilChanged().drop(1).collect {
+                lastSuccess = null
+                loadCatalog()
+            }
+        }
+        // Дополнительные каталоги: перезагрузка при добавлении/удалении, включении, смене источника.
+        viewModelScope.launch {
+            webStore.catalogs
+                .map { list -> list.drop(1).map { c -> listOf(c.id, c.enabled && c.showOnHome, c.type, c.url, c.feedUrl, c.perRow, c.rows) } }
+                .distinctUntilChanged()
+                .collectLatest { loadExtrasNow() }
+        }
+    }
+
+    /** Загружает первую страницу каждого включённого дополнительного каталога (и «Повторить» после ошибки). */
+    fun loadExtras() {
+        viewModelScope.launch { loadExtrasNow() }
+    }
+
+    private suspend fun loadExtrasNow() = kotlinx.coroutines.coroutineScope {
+        val targets = webStore.extras().filter { it.enabled && it.showOnHome && it.isConfigured }
+        // Удалённые и выключенные каталоги больше не держим в памяти.
+        extraLoaded.update { m -> m.filterKeys { id -> targets.any { it.id == id } } }
+        targets.map { cfg ->
+            async {
+                extraLoaded.update { m -> m + (cfg.id to ExtraCatalogData(cfg, m[cfg.id]?.movies.orEmpty(), null, true)) }
+                catalogHub.loadHome(cfg)
+                    .onSuccess { list ->
+                        webStore.noteGenres(cfg.id, list.map { it.genre.ifBlank { "Каталог" } })
+                        extraLoaded.update { m -> m + (cfg.id to ExtraCatalogData(cfg, list.distinctBy { it.id })) }
+                    }
+                    .onFailure { e ->
+                        extraLoaded.update { m -> m + (cfg.id to ExtraCatalogData(cfg, m[cfg.id]?.movies.orEmpty(), com.platinum.ott.data.catalog.CatalogErrors.describe(e))) }
+                    }
+            }
+        }.forEach { it.await() }
+    }
+
     fun loadCatalog(page: Int = 1) {
         viewModelScope.launch {
             // Повторный заход на главную: сразу показываем последний удачный каталог (в памяти процесса),
@@ -174,6 +242,7 @@ class HomeViewModel @Inject constructor(
             }
 
             catalogDeferred.await().onSuccess {
+                webStore.noteGenres(it.movies.map { m -> m.genre.ifBlank { "Каталог" } })
                 // distinctBy: backend (Archive.org) может вернуть один и тот же id дважды — дубль в LazyRow роняет приложение.
                 val allMovies = (cachedPlaylistMovies + it.movies).distinctBy { m -> m.id }
                 val ok = HomeUiState.Success(

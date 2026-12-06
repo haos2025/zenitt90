@@ -120,8 +120,45 @@ internal class NoteBlock(override val key: String, val text: String, val actionL
 /** Настройки показа источников на главной ([HomeSourceStore]) и названия источников (по порядку приоритета). */
 internal class HomeSources(
     val settings: Map<String, SourceHomeSettings> = emptyMap(),
-    val labels: Map<String, String> = emptyMap()
-)
+    val labels: Map<String, String> = emptyMap(),
+    /** Настройки веб-архива (каталог Zenith): включён ли, фильтры, форма и порядок рядов. */
+    val web: com.platinum.ott.data.repository.WebCatalogConfig = com.platinum.ott.data.repository.WebCatalogConfig(),
+    /** Дополнительные каталоги веб-архива (все, включая выключенные) с загруженными тайтлами. */
+    val extras: List<ExtraCatalogData> = emptyList(),
+    val onRetryExtras: () -> Unit = {}
+) {
+    /** Настройки каталога, которому принадлежит запись истории/избранного; null — не запись каталога или каталог удалён. */
+    fun configOf(id: String): com.platinum.ott.data.repository.WebCatalogConfig? {
+        val cid = com.platinum.ott.domain.ContentIdKind.webCatalogIdOf(id) ?: return null
+        return if (cid == web.id) web else extras.firstOrNull { it.config.id == cid }?.config
+    }
+}
+
+/** Ряды одного каталога веб-архива: фильтры → ряды по жанрам (порядок пользователя, затем по интересам) → сортировка и лимит ряда. */
+private fun webCatalogRows(
+    cfg: com.platinum.ott.data.repository.WebCatalogConfig,
+    source: List<Movie>,
+    genrePriority: Map<String, Int>,
+    watched: Set<String>,
+    additional: Boolean
+): List<CatalogBlock> {
+    val forceWide: Boolean? = when (cfg.shape) { HomeCardShape.AUTO -> null; HomeCardShape.POSTER -> false; HomeCardShape.WIDE -> true }
+    val byGenre = source.filter { cfg.allows(it) && it.id !in watched }.groupBy { it.genre.ifBlank { "Каталог" } }
+    val ordered = byGenre.entries.sortedWith(
+        compareBy<Map.Entry<String, List<Movie>>> { cfg.genreOrder.indexOf(it.key).let { i -> if (i < 0) Int.MAX_VALUE else i } }
+            .thenByDescending { genrePriority[it.key] ?: 0 }
+    )
+    val rows = ArrayList<CatalogBlock>()
+    for ((g, list) in ordered) {
+        val row = cfg.sorted(list).let { if (cfg.perRow > 0) it.take(cfg.perRow) else it }
+        if (row.isEmpty()) continue
+        // Главный каталог — ряды по названию жанра; дополнительные подписаны именем каталога.
+        val key = if (additional) "catalog_${cfg.id}_$g" else "catalog_$g"
+        val title = if (!additional) g else if (g == "Каталог") cfg.name else "${cfg.name} · $g"
+        rows.add(CatalogBlock(key, title, row, false, false, forceWide))
+    }
+    return rows
+}
 
 private fun historyProgress(e: WatchHistoryEntity): Float =
     if (e.durationMs > 0) (e.positionMs.toFloat() / e.durationMs).coerceIn(0f, 1f) else 0f
@@ -160,10 +197,21 @@ internal fun buildHomeBlocks(
 ): List<HomeBlock> {
     val out = ArrayList<HomeBlock>()
     out.add(TopBlock())
+    val web = sources.web
     val own = mode == FeedMode.MAIN
     val ownOnly = filter == HomeContentFilter.PLAYLIST
     val movies = (uiState as? HomeUiState.Success)?.movies.orEmpty().filter { it.matchesFilter(filter) }
-    val catalogRows = ArrayList<CatalogBlock>()
+    // Ряды каталогов веб-архива раскладываются по месту, выбранному в настройках каждого каталога.
+    val mixedRows = ArrayList<CatalogBlock>()
+    val afterRows = ArrayList<CatalogBlock>()
+    val endRows = ArrayList<CatalogBlock>()
+    fun route(cfg: com.platinum.ott.data.repository.WebCatalogConfig, rows: List<CatalogBlock>) {
+        when (cfg.placement) {
+            com.platinum.ott.data.repository.WebPlacement.MIXED -> mixedRows.addAll(rows)
+            com.platinum.ott.data.repository.WebPlacement.AFTER_OWN -> afterRows.addAll(rows)
+            com.platinum.ott.data.repository.WebPlacement.END -> endRows.addAll(rows)
+        }
+    }
     if (own) {
         fun settingsOf(id: String?): SourceHomeSettings = if (id == null) SourceHomeSettings() else sources.settings[id] ?: SourceHomeSettings()
         // Какому источнику принадлежит запись истории: по каталогу (id эпизода / сериала), иначе по префиксу id.
@@ -189,7 +237,14 @@ internal fun buildHomeBlocks(
         val resumable = continueWatching.filter { e -> !e.contentId.startsWith("ch_") }
         if (filter == HomeContentFilter.ALL) {
             // Просмотренный до конца фильм скрыт (у сериала остаётся запись последней серии).
-            val fromCatalog = resumable.filter { !isPlaylistVodId(it.contentId) && !(it.completed && it.seriesId == null) }
+            // Записи веб-архива скрыты, пока он выключен, и подчиняются его фильтрам (источник, скрытые тайтлы, «досмотренное»).
+            fun webOk(e: WatchHistoryEntity): Boolean {
+                if (!com.platinum.ott.domain.ContentIdKind.isWebCatalogContent(e.contentId)) return true
+                val cfg = sources.configOf(e.contentId) ?: return true // каталог удалён — запись остаётся
+                if (!cfg.enabled || !cfg.allowsKind(e.contentId) || e.contentId in cfg.hiddenTitles) return false
+                return !(cfg.hideWatched && (e.completed || historyProgress(e) > 0.95f))
+            }
+            val fromCatalog = resumable.filter { !isPlaylistVodId(it.contentId) && !(it.completed && it.seriesId == null) && webOk(it) }
             if (fromCatalog.isNotEmpty()) out.add(ContinueBlock(false, fromCatalog))
         }
         if (filter == HomeContentFilter.ALL || ownOnly) {
@@ -236,31 +291,46 @@ internal fun buildHomeBlocks(
             addRow("series", "$base · Сериалы", rest.filter { it.seriesId != null })
         }
         if (!ownOnly) {
-            movies.filter { !it.isPlaylistSourced }
-                .groupBy { it.genre.ifBlank { "Каталог" } }
-                .entries.sortedByDescending { genrePriority[it.key] ?: 0 }
-                .forEach { (g, list) -> catalogRows.add(CatalogBlock("catalog_$g", g, list, false)) }
+            fun watchedOf(cfg: com.platinum.ott.data.repository.WebCatalogConfig): Set<String> =
+                if (cfg.hideWatched) continueWatching.filter { it.completed || historyProgress(it) > 0.95f }.map { it.contentId }.toSet() else emptySet()
+            // Главный каталог.
+            if (web.enabled && web.showOnHome) {
+                route(web, webCatalogRows(web, movies.filter { !it.isPlaylistSourced }, genrePriority, watchedOf(web), false))
+            }
+            // Дополнительные каталоги — в порядке списка.
+            for (x in sources.extras) {
+                val cfg = x.config
+                if (!cfg.enabled || !cfg.showOnHome) continue
+                route(cfg, webCatalogRows(cfg, x.movies.filter { it.matchesFilter(filter) }, genrePriority, watchedOf(cfg), true))
+                if (x.error != null && x.movies.isEmpty()) {
+                    out.add(NoteBlock("note_${cfg.id}", "Каталог «${cfg.name}» недоступен: ${x.error}", "Повторить", sources.onRetryExtras))
+                }
+            }
         }
         when (val st = uiState) {
-            is HomeUiState.Error -> out.add(NoteBlock("note_catalog", "Каталог Zenith недоступен: ${st.message}", "Повторить", onRetryCatalog))
-            is HomeUiState.Success -> if (all.none { it.isPlaylistSourced } && catalogRows.isEmpty() && resumable.isEmpty() && (filter == HomeContentFilter.ALL || ownOnly)) {
+            is HomeUiState.Error -> out.add(NoteBlock("note_catalog", "Каталог «${web.name}» недоступен: ${st.message}", "Повторить", onRetryCatalog))
+            is HomeUiState.Success -> if (all.none { it.isPlaylistSourced } && mixedRows.isEmpty() && afterRows.isEmpty() && endRows.isEmpty() && resumable.isEmpty() && (filter == HomeContentFilter.ALL || ownOnly)) {
                 out.add(NoteBlock("note_sources", "Добавьте источник (плейлист или Xtream), чтобы здесь появились ваши фильмы и сериалы.", "Источники", onSources))
             }
             else -> {}
         }
     }
+    // «После моих рядов» — сразу за своими; «Вперемешку» — 1–2 ряда сразу после своих, дальше по одному после каждых двух
+    // рядов TMDB (что не поместилось — в конец, когда лента загружена); «В самом конце» — после рядов TMDB.
+    afterRows.forEach { out.add(it) }
     var ci = 0
-    // Каталог Zenith: 1–2 жанровых ряда сразу после своих, дальше — по одному после каждых двух рядов TMDB.
-    repeat(2) { if (ci < catalogRows.size) out.add(catalogRows[ci++]) }
+    repeat(2) { if (ci < mixedRows.size) out.add(mixedRows[ci++]) }
     var tmdbRows = 0
     entries.forEachIndexed { i, e ->
         val f = e.filtered(filter) ?: return@forEachIndexed
         out.add(FeedBlock("${i}_${f.id}", f))
         if (f is FeedEntry.Row) {
             tmdbRows++
-            if (tmdbRows % 2 == 0 && ci < catalogRows.size) out.add(catalogRows[ci++])
+            if (tmdbRows % 2 == 0 && ci < mixedRows.size) out.add(mixedRows[ci++])
         }
     }
+    if (!feedLoading) while (ci < mixedRows.size) out.add(mixedRows[ci++])
+    endRows.forEach { out.add(it) }
     if (entries.isEmpty() && !feedLoading && !ownOnly) {
         out.add(NoteBlock("note_feed", "Не удалось собрать ленту TMDB. Проверьте интернет и ключ TMDB.", "Повторить", onRetryFeed))
     }
@@ -308,14 +378,16 @@ fun HomeScreen(
     // ---- сборка общего списка
     val genrePriority = viewModel.genrePriority
     val homeSettings by viewModel.homeSettings.collectAsStateWithLifecycle()
+    val webCatalog by viewModel.webCatalog.collectAsStateWithLifecycle()
+    val extraCatalogs by viewModel.extraCatalogs.collectAsStateWithLifecycle()
     val sourceLabels = viewModel.sourceLabels
-    val blocks: List<HomeBlock> = remember(uiState, continueWatching, schedule, entries, mode, filter, genrePriority, feedLoading, homeSettings, sourceLabels) {
+    val blocks: List<HomeBlock> = remember(uiState, continueWatching, schedule, entries, mode, filter, genrePriority, feedLoading, homeSettings, sourceLabels, webCatalog, extraCatalogs) {
         buildHomeBlocks(
             uiState, continueWatching, schedule, entries, mode, filter, genrePriority, feedLoading,
             onRetryCatalog = { viewModel.loadCatalog() },
             onSources = { navController.navigate("sources") },
             onRetryFeed = { feedVm.reload() },
-            sources = HomeSources(homeSettings, sourceLabels)
+            sources = HomeSources(homeSettings, sourceLabels, webCatalog, extraCatalogs) { viewModel.loadExtras() }
         )
     }
 

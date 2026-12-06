@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -51,6 +52,10 @@ fun SourcesScreen(
     onAddSourceClick: () -> Unit,
     // «Настройки на главной» из меню источника (id источника).
     onOpenHomeSettings: (String) -> Unit = {},
+    // «Веб-архив» (каталог с сервера Zenith) — закреплённая карточка вверху списка.
+    onOpenWebCatalog: () -> Unit = {},
+    // Дополнительные каталоги: Archive.org напрямую, JSON-лента, другие серверы.
+    onOpenWebCatalogs: () -> Unit = {},
     // Вкладки раздела «Каналы» (план 07): если заданы — рисуются в шапке рядом с заголовком.
     headerExtra: (@Composable () -> Unit)? = null,
     // Заголовок, когда вкладок нет (экран «Источники каталога» из Настроек).
@@ -100,7 +105,9 @@ fun SourcesScreen(
 
         val sources = (uiState as? SourcesUiState.Success)?.sources.orEmpty()
 
-        if (sources.isEmpty()) {
+        // Веб-архив — каталог, а не плейлист каналов: на вкладке «Каналы» его карточки нет.
+        val showWeb = filter != SourceFilter.CHANNELS
+        if (sources.isEmpty() && !showWeb) {
             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                 Text("Пока нет ни одного источника", color = ZenithOnSurface.copy(alpha = 0.6f))
             }
@@ -109,6 +116,11 @@ fun SourcesScreen(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(ZenithDimens.paddingS)
             ) {
+                if (showWeb) item(key = "web_catalog") { WebCatalogSourceCard(onOpenSettings = onOpenWebCatalog) }
+                if (showWeb) item(key = "web_catalogs") { WebCatalogsEntryCard(onOpen = onOpenWebCatalogs) }
+                if (sources.isEmpty()) item(key = "no_sources") {
+                    Text("Своих источников пока нет — добавьте плейлист или Xtream.", color = ZenithOnSurface.copy(alpha = 0.6f), modifier = Modifier.padding(ZenithDimens.paddingM))
+                }
                 items(sources, key = { it.id }) { item ->
                     SourceCard(
                         item = item,
@@ -292,5 +304,59 @@ private fun TvIconButton(onClick: () -> Unit, contentDescription: String, icon: 
         contentAlignment = Alignment.Center
     ) {
         Icon(icon, contentDescription, tint = ZenithOnSurface)
+    }
+}
+
+/**
+ * Закреплённая карточка «Веб-архив»: каталог с сервера Zenith (Archive.org, YouTube). Переключатель включает/выключает
+ * его целиком; шестерёнка открывает настройки (адрес сервера, ряды, фильтры, скрытые тайтлы).
+ */
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun WebCatalogSourceCard(onOpenSettings: () -> Unit, viewModel: WebCatalogSettingsViewModel = hiltViewModel()) {
+    val cfg by viewModel.config.collectAsStateWithLifecycle()
+    Box(Modifier.fillMaxWidth().clip(ZenithShapeMedium).background(ZenithSurface)) {
+        Row(Modifier.padding(ZenithDimens.paddingM).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(10.dp).background(statusColor(cfg.enabled, "ok"), CircleShape))
+            Spacer(Modifier.width(ZenithDimens.paddingM))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(cfg.name, style = MaterialTheme.typography.titleMedium, color = ZenithOnSurface)
+                    Spacer(Modifier.width(ZenithDimens.paddingS))
+                    Text("КАТАЛОГ", style = MaterialTheme.typography.labelSmall, color = ZenithOnSurface.copy(alpha = 0.5f))
+                }
+                Text(
+                    when {
+                        !cfg.enabled -> "Выключен — не загружается и не ищется"
+                        cfg.type == com.platinum.ott.data.repository.CatalogType.ZENITH && cfg.isDefaultUrl -> "Сервер Zenith • Archive.org, YouTube"
+                        else -> cfg.type.title + " • " + cfg.sourceSummary
+                    },
+                    style = MaterialTheme.typography.bodySmall, color = ZenithOnSurface.copy(alpha = 0.5f)
+                )
+            }
+            com.platinum.ott.presentation.components.FocusSwitch(checked = cfg.enabled, onCheckedChange = { v -> viewModel.update { it.copy(enabled = v) } })
+            Spacer(Modifier.width(ZenithDimens.paddingS))
+            TvIconButton(onClick = onOpenSettings, contentDescription = "Настройки веб-архива", icon = Icons.Default.Settings)
+        }
+    }
+}
+
+/** Закреплённая карточка «Дополнительные каталоги»: сколько подключено и включено; открывает список. */
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun WebCatalogsEntryCard(onOpen: () -> Unit, viewModel: WebCatalogsViewModel = hiltViewModel()) {
+    val extras by viewModel.extras.collectAsStateWithLifecycle()
+    Box(Modifier.fillMaxWidth().clip(ZenithShapeMedium).background(ZenithSurface)) {
+        Row(Modifier.padding(ZenithDimens.paddingM).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Дополнительные каталоги", style = MaterialTheme.typography.titleMedium, color = ZenithOnSurface)
+                Text(
+                    if (extras.isEmpty()) "Не добавлены • Archive.org напрямую, JSON-лента, свой сервер"
+                    else "Подключено: ${extras.size} • включено: ${extras.count { it.enabled }}",
+                    style = MaterialTheme.typography.bodySmall, color = ZenithOnSurface.copy(alpha = 0.5f)
+                )
+            }
+            TvIconButton(onClick = onOpen, contentDescription = "Дополнительные каталоги", icon = Icons.Default.Settings)
+        }
     }
 }
