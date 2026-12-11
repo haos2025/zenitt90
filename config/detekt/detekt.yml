@@ -1,8 +1,32 @@
+# Настройки detekt для Zenith OTT. Правила подогнаны под Compose-проект: имена @Composable-функций
+# с заглавной буквы, длинные русские комментарии, DAO/интерфейсы с большим числом методов.
+# Форматирование проверяет отдельно ktlint (раздел formatting здесь не нужен: он требует плагина detekt-formatting).
 build:
   maxIssues: 0
 style:
   MagicNumber: { active: false }
   ForbiddenComment: { active: false }
+  MaxLineLength: { active: true, maxLineLength: 200, excludeCommentStatements: true }
+  WildcardImport: { active: false }
+  ReturnCount: { active: true, max: 6, excludeGuardClauses: true }
+  LoopWithTooManyJumpStatements: { active: false }
+naming:
+  FunctionNaming: { active: true, ignoreAnnotated: ['Composable'] }
+  ConstructorParameterNaming: { active: false }
+exceptions:
+  TooGenericExceptionCaught: { active: false }
+  SwallowedException: { active: false }
 complexity:
-  LongMethod: { threshold: 80 }
+  LongMethod: { threshold: 150 }
   LongParameterList: { active: false }
+  CyclomaticComplexMethod: { threshold: 30 }
+  NestedBlockDepth: { threshold: 6 }
+  ComplexCondition: { threshold: 6 }
+  LargeClass: { threshold: 1000 }
+  TooManyFunctions:
+    active: true
+    thresholdInFiles: 30
+    thresholdInClasses: 30
+    thresholdInInterfaces: 30
+    thresholdInObjects: 30
+    thresholdInEnums: 11

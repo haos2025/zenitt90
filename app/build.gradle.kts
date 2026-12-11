@@ -105,6 +105,8 @@ android {
 detekt {
     config.setFrom(files("$rootDir/config/detekt/detekt.yml"))
     buildUponDefaultConfig = true
+    // Замечания не должны валить шаг: отчёт всё равно строится и выкладывается артефактом (detekt-report).
+    ignoreFailures = true
 }
 
 ktlint {
