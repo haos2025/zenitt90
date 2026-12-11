@@ -6,5 +6,3 @@ style:
 complexity:
   LongMethod: { threshold: 80 }
   LongParameterList: { active: false }
-formatting:
-  active: true
