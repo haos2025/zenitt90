@@ -64,7 +64,7 @@ private val LocalRowFocus = compositionLocalOf { RowFocusHost(null, {}, {}) }
 
 @OptIn(ExperimentalTvMaterial3Api::class, ExperimentalComposeUiApi::class)
 @Composable
-fun SettingsScreen(navController: NavHostController, onCacheManagementClick: () -> Unit, onForceOtaUpdateClick: () -> Unit, onPluginsClick: () -> Unit = {}, onSyncClick: () -> Unit = {}, onSourcesClick: () -> Unit = {}, onEpgClick: () -> Unit = {}, viewModel: SettingsViewModel = hiltViewModel()) {
+fun SettingsScreen(navController: NavHostController, onCacheManagementClick: () -> Unit, onForceOtaUpdateClick: () -> Unit, onPluginsClick: () -> Unit = {}, onSyncClick: () -> Unit = {}, onSourcesClick: () -> Unit = {}, onEpgClick: () -> Unit = {}, onErrorLogClick: () -> Unit = {}, onRemoteKeysClick: () -> Unit = {}, viewModel: SettingsViewModel = hiltViewModel()) {
     // Последняя открытая категория помним и между заходами на экран (rememberSaveable не переживает уход через боковую панель).
     var selectedId by rememberSaveable { mutableStateOf(SettingsMemory.lastCategoryId ?: SettingsCategory.PLAYBACK.id) }
     LaunchedEffect(selectedId) { SettingsMemory.lastCategoryId = selectedId }
@@ -141,7 +141,9 @@ fun SettingsScreen(navController: NavHostController, onCacheManagementClick: () 
                     onPluginsClick = onPluginsClick,
                     onSyncClick = onSyncClick,
                     onSourcesClick = onSourcesClick,
-                    onEpgClick = onEpgClick
+                    onEpgClick = onEpgClick,
+                    onErrorLogClick = onErrorLogClick,
+                    onRemoteKeysClick = onRemoteKeysClick
                 )
                 Spacer(Modifier.height(ZenithDimens.paddingXL))
             }
@@ -192,7 +194,9 @@ private fun CategoryPage(
     onPluginsClick: () -> Unit,
     onSyncClick: () -> Unit,
     onSourcesClick: () -> Unit,
-    onEpgClick: () -> Unit
+    onEpgClick: () -> Unit,
+    onErrorLogClick: () -> Unit,
+    onRemoteKeysClick: () -> Unit = {}
 ) {
     when (category) {
         SettingsCategory.PLAYBACK -> {
@@ -204,6 +208,15 @@ private fun CategoryPage(
                 SettingsDivider()
                 // Готовые — вшитые в файл и внешние; «+ авто» — если их нет, субтитры создаются сами.
                 CycleSetting("Субтитры по умолчанию", if (!subsByDefault) "Выкл" else if (!subsAuto) "Готовые" else "Готовые + авто") { viewModel.cycleSubsMode() }
+            }
+            Spacer(Modifier.height(ZenithDimens.paddingM))
+            val videoOutput by viewModel.videoOutput.collectAsStateWithLifecycle()
+            val userAgentMode by viewModel.userAgentMode.collectAsStateWithLifecycle()
+            SettingsCard {
+                CycleSetting("Вывод видео (со следующего запуска плеера)", videoOutput.title) { viewModel.cycleVideoOutput() }
+                SettingsDivider()
+                // Часть IPTV-панелей отсекает незнакомого клиента: если каналы не открываются, попробуйте «Как VLC».
+                CycleSetting("User-Agent для потоков", userAgentMode.title) { viewModel.cycleUserAgent() }
             }
             Spacer(Modifier.height(ZenithDimens.paddingM))
             val overlay by viewModel.playerOverlay.collectAsState()
@@ -236,6 +249,19 @@ private fun CategoryPage(
                 }
             }
             Spacer(Modifier.height(ZenithDimens.paddingM))
+            // Боковая панель «Каналы» поверх видео (открывается из плеера).
+            val panelLeft by viewModel.channelsPanelLeft.collectAsStateWithLifecycle()
+            val panelAlpha by viewModel.channelsPanelAlpha.collectAsStateWithLifecycle()
+            SettingsCard {
+                CycleSetting("Панель каналов в плеере", if (panelLeft) "Слева" else "Справа") {
+                    viewModel.setChannelsPanelLeft(!panelLeft)
+                }
+                SettingsDivider()
+                CycleSetting("Прозрачность панели каналов", "${(panelAlpha * 100).toInt()}%") {
+                    viewModel.cycleChannelsPanelAlpha()
+                }
+            }
+            Spacer(Modifier.height(ZenithDimens.paddingM))
             // Бывшая группа «Управление пультом».
             val modes = LiveArrowMode.values().toList()
             SettingsCard {
@@ -243,9 +269,55 @@ private fun CategoryPage(
                     viewModel.setLiveArrowMode(modes.nextAfter(overlay.liveArrowMode))
                 }
                 SettingsDivider()
+                NavRow("Назначение кнопок", "Каждая кнопка пульта: короткое и долгое нажатие", onClick = onRemoteKeysClick)
+                SettingsDivider()
                 CycleSetting("«Назад» в окнах плеера", if (overlay.backClosesAll) "Закрывает всё сразу" else "По шагам") {
                     viewModel.setBackClosesAll(!overlay.backClosesAll)
                 }
+            }
+            Spacer(Modifier.height(ZenithDimens.paddingM))
+            // Каналы, закрытые по гео: сначала напрямую, при отказе (403/451/таймаут) — через российский публичный прокси.
+            val proxy by viewModel.proxyState.collectAsStateWithLifecycle()
+            val proxyHttp by viewModel.proxyAllowHttp.collectAsStateWithLifecycle()
+            var showProxyRisk by remember { mutableStateOf(false) }
+            var showOwnProxy by remember { mutableStateOf(false) }
+            SettingsCard {
+                CycleSetting("Прокси для закрытых каналов", if (proxy.enabled) "Вкл" else "Выкл") {
+                    if (proxy.enabled) viewModel.setProxyEnabled(false)
+                    else if (!viewModel.setProxyEnabled(true)) showProxyRisk = true
+                }
+                SettingsDivider()
+                NavRow("Свой прокси", if (proxy.hasOwn) proxy.ownLabel else "Не задан. Лучше публичных: ваш сервер", arrow = false, leaves = false) {
+                    showOwnProxy = true
+                }
+                if (proxy.enabled && !proxy.hasOwn) {
+                    SettingsDivider()
+                    CycleSetting("Через прокси обычные http-потоки", if (proxyHttp) "Да" else "Нет") {
+                        viewModel.setProxyAllowHttp(!proxyHttp)
+                    }
+                }
+                if (proxy.enabled) {
+                    SettingsDivider()
+                    NavRow(if (proxy.hasOwn) "Проверить свой прокси" else "Обновить список прокси", proxy.summary, arrow = false, leaves = false) { viewModel.refreshProxies() }
+                }
+                SettingsDivider()
+                // Пояснение: что видит прокси (то же, что в предупреждении перед первым включением).
+                Text(PROXY_RISK_TEXT, color = ZenithOnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            }
+            if (showProxyRisk) {
+                ProxyRiskDialog(
+                    onAccept = { viewModel.acceptProxyRisk(); viewModel.setProxyEnabled(true); showProxyRisk = false },
+                    onDismiss = { showProxyRisk = false },
+                )
+            }
+            if (showOwnProxy) {
+                OwnProxyDialog(
+                    initial = "",
+                    hasOwn = proxy.hasOwn,
+                    onSave = { viewModel.setOwnProxy(it) },
+                    onClear = { viewModel.clearOwnProxy() },
+                    onDismiss = { showOwnProxy = false },
+                )
             }
         }
         SettingsCategory.APPEARANCE -> {
@@ -326,7 +398,15 @@ private fun CategoryPage(
         }
         SettingsCategory.SOURCES -> {
             val sourcesCount by viewModel.sourcesCount.collectAsStateWithLifecycle()
+            val ctx = LocalContext.current
+            remember { com.platinum.ott.core.CatalogModeStore.ensureLoaded(ctx); true }
+            val vodOn by com.platinum.ott.core.CatalogModeStore.vodEnabled.collectAsStateWithLifecycle()
             SettingsCard {
+                // На ТВ по умолчанию выключен: из панели уходят «Главная», «Поиск», «Сериалы», «Избранное».
+                CycleSetting("Каталог фильмов и сериалов", if (vodOn) "Вкл" else "Выкл") {
+                    com.platinum.ott.core.CatalogModeStore.setVodEnabled(ctx, !vodOn)
+                }
+                SettingsDivider()
                 NavRow(
                     "Все источники (каналы, фильмы, сериалы)",
                     if (sourcesCount == 0) "Не настроено" else "$sourcesCount подключено",
@@ -354,6 +434,8 @@ private fun CategoryPage(
                 NavRow("Обновить парсеры", otaStatus, arrow = false, leaves = false) {
                     if (uiState !is SettingsUiState.Loading) { viewModel.runOtaUpdate(); onForceOtaUpdateClick() }
                 }
+                SettingsDivider()
+                NavRow("Журнал ошибок", "Сбои плеера, сети и аварии — читать прямо на экране", onClick = onErrorLogClick)
                 SettingsDivider()
                 SettingsItem("Версия приложения", versionName)
             }

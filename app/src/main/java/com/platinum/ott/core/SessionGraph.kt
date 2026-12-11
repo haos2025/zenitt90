@@ -147,11 +147,11 @@ class SessionGraph @Inject constructor(
         parentalControl = ParentalControl(appContext)
         hiddenChannelsStore.parental = parentalControl
         channelMatchingRepository = ChannelMatchingRepository(database.channelDao(), database.channelStreamDao(), channelUserEditsStore, database.favoritesDao(), database.watchHistoryDao(), hiddenChannelsStore)
-        channelRepository = ChannelRepository(database.channelDao(), database.channelStreamDao(), hiddenChannelsStore, channelUserEditsStore)
+        channelRepository = ChannelRepository(database.channelDao(), database.channelStreamDao(), hiddenChannelsStore, channelUserEditsStore, database.invalidationTracker)
         channelPolicy = ChannelPolicy(appContext, hiddenChannelsStore)
         channelRepository.policy = channelPolicy
         channelMatchingRepository.policy = channelPolicy
-        channelHealthChecker = ChannelHealthChecker(database.channelDao(), database.channelStreamDao(), hiddenChannelsStore)
+        channelHealthChecker = ChannelHealthChecker(database.channelDao(), database.channelStreamDao(), hiddenChannelsStore, com.platinum.ott.core.proxy.ProxyPool.get(appContext))
         channelHealthChecker.policy = channelPolicy
         epgProgramRepository = EpgProgramRepository(database.epgProgramDao())
         playlistSourceRepository = PlaylistSourceRepository(appContext, authPreferences, database.playlistSourceDao(), database.playlistMovieDao(), okHttpClient, channelMatchingRepository, epgProgramRepository)

@@ -18,7 +18,9 @@ data class PlayerOverlaySettings(
     /** true — «Назад» в окне оверлея закрывает окно И оверлей одним нажатием; false — по шагам. */
     val backClosesAll: Boolean = true,
     /** После окончания серии сама запускать следующую (с обратным отсчётом и кнопкой «Отмена»). */
-    val autoPlayNext: Boolean = true
+    val autoPlayNext: Boolean = true,
+    /** Назначение кнопок пульта (экран «Назначение кнопок»); по умолчанию — прежнее поведение. */
+    val keyBindings: RemoteKeyBindings = RemoteKeyBindings()
 )
 
 /**

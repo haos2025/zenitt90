@@ -55,6 +55,21 @@ class SettingsViewModel @Inject constructor(
     private val _subsByDefault = MutableStateFlow(subtitlePrefs.getShowByDefault())
     val subsByDefault: StateFlow<Boolean> = _subsByDefault
     fun setSubsByDefault(enabled: Boolean) { subtitlePrefs.setShowByDefault(enabled); _subsByDefault.value = enabled }
+    // Российские прокси для каналов, закрытых по гео (core/proxy). По умолчанию выключено.
+    private val proxyPool = com.platinum.ott.core.proxy.ProxyPool.get(context)
+    val proxyState: StateFlow<com.platinum.ott.core.proxy.ProxyPool.State> = proxyPool.state
+    private val _proxyAllowHttp = MutableStateFlow(proxyPool.allowPlainHttp)
+    val proxyAllowHttp: StateFlow<Boolean> = _proxyAllowHttp
+    /** false — публичные прокси включать рано: сначала показать предупреждение и вызвать [acceptProxyRisk]. */
+    fun setProxyEnabled(enabled: Boolean): Boolean = proxyPool.setEnabled(enabled)
+    fun acceptProxyRisk() { proxyPool.acceptRisk() }
+    /** Возвращает текст ошибки разбора или null, если свой прокси сохранён. */
+    fun setOwnProxy(text: String): String? = proxyPool.setOwnProxy(text)
+    fun clearOwnProxy() { proxyPool.clearOwnProxy() }
+    fun setProxyAllowHttp(enabled: Boolean) { proxyPool.setAllowPlainHttp(enabled); _proxyAllowHttp.value = enabled }
+    fun refreshProxies() { viewModelScope.launch { proxyPool.refresh() } }
+    fun clearProxies() { proxyPool.clear() }
+
     private val _subsAutoGenerate = MutableStateFlow(subtitlePrefs.getAutoGenerate())
     val subsAutoGenerate: StateFlow<Boolean> = _subsAutoGenerate
     fun setSubsAutoGenerate(enabled: Boolean) { subtitlePrefs.setAutoGenerate(enabled); _subsAutoGenerate.value = enabled }
@@ -154,7 +169,44 @@ class SettingsViewModel @Inject constructor(
     fun setLiveArrowMode(mode: com.platinum.ott.core.LiveArrowMode) { interfacePreferences.liveArrowMode = mode; refreshOverlay() }
     fun setBackClosesAll(enabled: Boolean) { interfacePreferences.backClosesAll = enabled; refreshOverlay() }
     fun setAutoPlayNext(enabled: Boolean) { interfacePreferences.autoPlayNextEpisode = enabled; refreshOverlay() }
+    fun setRemoteKeyBinding(key: com.platinum.ott.core.RemoteKey, ctx: com.platinum.ott.core.KeyContext, press: com.platinum.ott.core.KeyPress, action: com.platinum.ott.core.KeyAction) {
+        interfacePreferences.setRemoteKeyBinding(key, ctx, press, action); refreshOverlay()
+    }
+    fun resetRemoteKeyBindings() { interfacePreferences.resetRemoteKeyBindings(); refreshOverlay() }
     private fun refreshOverlay() { _playerOverlay.value = interfacePreferences.playerOverlaySettings() }
+
+    // Боковая панель «Каналы» в плеере ТВ: сторона и прозрачность (раньше прозрачность была кнопкой в самой панели).
+    // Режим вывода видео и общий User-Agent (core/PlaybackPrefs). Смена вывода видна со следующего открытия плеера.
+    private val _videoOutput = MutableStateFlow(com.platinum.ott.core.PlaybackPrefs.videoOutput)
+    val videoOutput: StateFlow<com.platinum.ott.core.PlaybackPrefs.VideoOutput> = _videoOutput
+    fun cycleVideoOutput() {
+        val all = com.platinum.ott.core.PlaybackPrefs.VideoOutput.entries
+        val next = all[(all.indexOf(_videoOutput.value) + 1) % all.size]
+        com.platinum.ott.core.PlaybackPrefs.videoOutput = next
+        _videoOutput.value = next
+    }
+    private val _userAgentMode = MutableStateFlow(com.platinum.ott.core.PlaybackPrefs.userAgentMode)
+    val userAgentMode: StateFlow<com.platinum.ott.core.PlaybackPrefs.UserAgentMode> = _userAgentMode
+    fun cycleUserAgent() {
+        val all = com.platinum.ott.core.PlaybackPrefs.UserAgentMode.entries
+        val next = all[(all.indexOf(_userAgentMode.value) + 1) % all.size]
+        com.platinum.ott.core.PlaybackPrefs.userAgentMode = next
+        _userAgentMode.value = next
+    }
+
+    private val _channelsPanelLeft = MutableStateFlow(interfacePreferences.channelsPanelLeft)
+    val channelsPanelLeft: StateFlow<Boolean> = _channelsPanelLeft
+    fun setChannelsPanelLeft(left: Boolean) { interfacePreferences.channelsPanelLeft = left; _channelsPanelLeft.value = left }
+
+    val channelsPanelAlphaSteps = listOf(0.3f, 0.5f, 0.7f, 0.85f, 1f)
+    private val _channelsPanelAlpha = MutableStateFlow(interfacePreferences.channelsPanelAlpha)
+    val channelsPanelAlpha: StateFlow<Float> = _channelsPanelAlpha
+    fun cycleChannelsPanelAlpha() {
+        val cur = _channelsPanelAlpha.value
+        val next = channelsPanelAlphaSteps.firstOrNull { it > cur + 0.01f } ?: channelsPanelAlphaSteps.first()
+        interfacePreferences.channelsPanelAlpha = next
+        _channelsPanelAlpha.value = next
+    }
 
     // PROMPT_SETTINGS_UPGRADE.md п.5 — секции "Источники"/"Синхронизация"
     // стали навигационными строками со статусом вместо голого заголовка.

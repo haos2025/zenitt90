@@ -54,11 +54,23 @@ interface EpgProgramDao {
     // явный delete-затем-insert в одной транзакции (используется парсерами
     // из подзадачи 3) гарантирует, что расписание канала не содержит и
     // старых, и новых версий одновременно.
+    //
+    // Прошлое НЕ стирается: удаляется только то, что заканчивается позже начала нового расписания, — иначе архив
+    // («смотреть с начала» для передач вчерашнего и позавчерашнего дня) терялся бы при каждом обновлении EPG,
+    // стоит провайдеру отдавать XMLTV только с текущего момента. Пустой ответ, как и раньше, очищает канал целиком.
     @Transaction
     suspend fun replaceForChannel(channelId: String, programs: List<EpgProgramEntity>) {
-        deleteForChannel(channelId)
+        val from = programs.minOfOrNull { it.startTimeMillis }
+        if (from == null) deleteForChannel(channelId) else deleteEndingAfter(channelId, from)
         upsertAll(programs)
     }
+
+    @Query("DELETE FROM epg_programs WHERE channelId = :channelId AND endTimeMillis > :fromMillis")
+    suspend fun deleteEndingAfter(channelId: String, fromMillis: Long)
+
+    // Наибольшая глубина архива среди потоков — от неё зависит, сколько прошлого EPG хранить (см. EpgWindow).
+    @Query("SELECT COALESCE(MAX(catchupDays), 0) FROM channel_streams")
+    suspend fun maxCatchupDays(): Int
 
     @Query("DELETE FROM epg_programs WHERE channelId = :channelId")
     suspend fun deleteForChannel(channelId: String)

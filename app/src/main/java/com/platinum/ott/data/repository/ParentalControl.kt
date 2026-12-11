@@ -1,101 +1,57 @@
 package com.platinum.ott.data.repository
 
 import android.content.Context
-import java.security.MessageDigest
-import java.security.SecureRandom
+import android.content.SharedPreferences
 
 /**
- * PIN на каналы 18+.
+ * Блокировка каналов 18+ и личного списка «Особые» — простой переключатель «включена / выключена», без PIN.
  *
- * Пока PIN задан и доступ не открыт, каналы из «взрослых» категорий не видны нигде (списки, программа,
- * переключение, поиск) и не воспроизводятся. После ввода верного PIN доступ открыт [UNLOCK_MS] (или до
- * закрытия приложения, или до ручной блокировки). Без PIN поведение прежнее: взрослые категории просто
- * скрыты, их можно показать в режиме «Править».
+ * Пока блокировка включена, каналы из «взрослых» категорий и все каналы из «Особых» не видны нигде
+ * (списки, программа, переключение, поиск) и не воспроизводятся. Выключили — всё снова показывается.
+ * По умолчанию блокировка включена. Состояние хранится между запусками.
  *
- * PIN хранится только как соль + SHA-256. Это защита от случайного/детского доступа, а не криптостойкая.
- * После [MAX_ATTEMPTS] неверных вводов подряд ввод блокируется на [LOCKOUT_MS].
+ * Прежний PIN убран: если он был задан раньше, при первом запуске он стирается, а блокировка остаётся включённой.
  */
 class ParentalControl(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences("parental", Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences("parental", Context.MODE_PRIVATE)
+    private val specialPrefs = appContext.getSharedPreferences(SpecialChannelsStore.FILE, Context.MODE_PRIVATE)
 
-    @Volatile private var unlockedUntil = 0L
-    @Volatile private var failedAttempts = 0
-    @Volatile private var lockedOutUntil = 0L
+    @Volatile var locked: Boolean = true
+        private set
 
-    fun hasPin(): Boolean = prefs.getString(KEY_HASH, null) != null
-
-    /** Открыт ли сейчас доступ к 18+ (после верного PIN). */
-    fun isUnlocked(): Boolean = System.currentTimeMillis() < unlockedUntil
-
-    /** Заблокирована ли эта категория сейчас: PIN задан, доступ не открыт, категория взрослая. */
-    fun isLockedAdult(category: String?): Boolean =
-        hasPin() && !isUnlocked() && ChannelCategorizer.isAdultCategory(category)
-
-    /** Сколько секунд осталось до новой попытки ввода (0 — можно вводить). */
-    fun lockoutSecondsLeft(): Int {
-        val left = lockedOutUntil - System.currentTimeMillis()
-        return if (left > 0) ((left + 999) / 1000).toInt() else 0
+    // Список «Особых» держим в памяти: проверка идёт по каждому каналу, читать настройки каждый раз дорого.
+    @Volatile private var specialIds: Set<String> = specialPrefs.getStringSet(SpecialChannelsStore.KEY, emptySet()).orEmpty().toSet()
+    // Слушатель хранится в поле: SharedPreferences держит на него только слабую ссылку.
+    private val specialListener = SharedPreferences.OnSharedPreferenceChangeListener { sp, key ->
+        if (key == SpecialChannelsStore.KEY) specialIds = sp.getStringSet(SpecialChannelsStore.KEY, emptySet()).orEmpty().toSet()
     }
 
-    fun setPin(pin: String) {
-        val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
-        prefs.edit().putString(KEY_SALT, toHex(salt)).putString(KEY_HASH, hash(salt, pin)).apply()
-        failedAttempts = 0
-        lockedOutUntil = 0L
-        unlockedUntil = 0L
-    }
-
-    fun clearPin() {
-        prefs.edit().remove(KEY_SALT).remove(KEY_HASH).apply()
-        unlockedUntil = 0L
-        failedAttempts = 0
-        lockedOutUntil = 0L
-    }
-
-    /** Проверка PIN (учитывает паузу после неверных вводов). false — неверно или ввод временно закрыт. */
-    fun verify(pin: String): Boolean {
-        if (lockoutSecondsLeft() > 0) return false
-        val saltHex = prefs.getString(KEY_SALT, null)
-        val stored = prefs.getString(KEY_HASH, null)
-        if (saltHex == null || stored == null) return true
-        val ok = hash(fromHex(saltHex), pin) == stored
-        if (ok) {
-            failedAttempts = 0
-        } else {
-            failedAttempts += 1
-            if (failedAttempts >= MAX_ATTEMPTS) {
-                lockedOutUntil = System.currentTimeMillis() + LOCKOUT_MS
-                failedAttempts = 0
-            }
+    init {
+        specialPrefs.registerOnSharedPreferenceChangeListener(specialListener)
+        // Миграция: старый PIN больше не нужен. Блокировка после миграции остаётся включённой.
+        if (prefs.contains(KEY_HASH) || prefs.contains(KEY_SALT)) {
+            prefs.edit().remove(KEY_HASH).remove(KEY_SALT).putBoolean(KEY_LOCKED, true).apply()
         }
-        return ok
+        locked = prefs.getBoolean(KEY_LOCKED, true)
     }
 
-    /** Открыть доступ к 18+ по PIN. */
-    fun unlock(pin: String): Boolean {
-        if (!verify(pin)) return false
-        unlockedUntil = System.currentTimeMillis() + UNLOCK_MS
-        return true
+    /** Включить или выключить блокировку. */
+    fun setLocked(value: Boolean) {
+        locked = value
+        prefs.edit().putBoolean(KEY_LOCKED, value).apply()
     }
 
-    /** Закрыть доступ к 18+ немедленно. */
-    fun lock() { unlockedUntil = 0L }
+    /** Закрыта ли эта категория сейчас: блокировка включена и категория взрослая. */
+    fun isLockedAdult(category: String?): Boolean = locked && ChannelCategorizer.isAdultCategory(category)
 
-    private fun hash(salt: ByteArray, pin: String): String {
-        val md = MessageDigest.getInstance("SHA-256")
-        md.update(salt)
-        md.update(pin.toByteArray(Charsets.UTF_8))
-        return toHex(md.digest())
-    }
-
-    private fun toHex(b: ByteArray): String = b.joinToString("") { "%02x".format(it) }
-    private fun fromHex(s: String): ByteArray = ByteArray(s.length / 2) { s.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+    /** Закрыт ли канал: блокировка включена и он либо из взрослой категории, либо в списке «Особые». */
+    fun isLockedChannel(channelId: String, category: String?): Boolean =
+        locked && (ChannelCategorizer.isAdultCategory(category) || channelId in specialIds)
 
     private companion object {
         const val KEY_SALT = "salt"
         const val KEY_HASH = "hash"
-        const val UNLOCK_MS = 30L * 60_000
-        const val MAX_ATTEMPTS = 5
-        const val LOCKOUT_MS = 60_000L
+        const val KEY_LOCKED = "locked"
     }
 }

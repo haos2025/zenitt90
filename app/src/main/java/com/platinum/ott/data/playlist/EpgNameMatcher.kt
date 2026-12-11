@@ -26,8 +26,48 @@ object EpgNameMatcher {
         return s.split(' ').filter { it.isNotBlank() && it !in quality && it != "+0" }
     }
 
-    /** Ключи для поиска: полный и (если осмысленный) без слов «канал»/«channel». */
+    // Русские федеральные каналы в мировых списках (iptv-org) названы латиницей, а в программе передач — по-русски:
+    // «Channel One Russia» ↔ «Первый канал». Точное сопоставление их не свяжет, поэтому для однозначных названий
+    // есть таблица соответствий. Только то, что не спутать с каналами других стран («NTV», «TNT», «STS» сюда не входят).
+    private val ALIAS_TABLE: List<Pair<List<String>, List<String>>> = listOf(
+        listOf("Channel One Russia", "Channel 1 Russia", "Pervyj Kanal", "Pervy Kanal", "Perviy Kanal", "Pervyi Kanal", "First Channel Russia") to listOf("Первый канал", "Первый"),
+        listOf("Rossiya 1", "Russia 1", "Rossija 1", "Russia-1", "Rossiya-1") to listOf("Россия 1", "Россия-1"),
+        listOf("Rossiya 24", "Russia 24", "Rossija 24", "Russia-24") to listOf("Россия 24", "Россия-24"),
+        listOf("Rossiya K", "Russia K", "Rossiya Kultura", "Russia Culture", "Russia-K") to listOf("Россия К", "Россия Культура", "Культура"),
+        listOf("NTV Russia", "NTV Mir", "NTV-Mir") to listOf("НТВ", "НТВ Мир"),
+        listOf("REN TV", "Ren-TV", "RenTV") to listOf("РЕН ТВ", "Рен ТВ"),
+        listOf("Pyatnitsa", "Pjatnica", "Piatnitsa") to listOf("Пятница", "Пятница!"),
+        listOf("TV Centr", "TV-Centr", "TVCentr", "TV Tsentr") to listOf("ТВ Центр", "ТВЦ"),
+        listOf("Zvezda TV", "TV Zvezda") to listOf("Звезда"),
+        listOf("Public Television of Russia") to listOf("ОТР"),
+        listOf("Spas TV") to listOf("Спас"),
+        listOf("Mir TV") to listOf("Мир"),
+        listOf("Mir 24", "Mir24") to listOf("Мир 24"),
+        listOf("Karusel", "Karusel TV") to listOf("Карусель"),
+        listOf("Domashniy", "Domashnij", "Domashnii") to listOf("Домашний"),
+        listOf("Muz TV", "Muz-TV", "MuzTV") to listOf("Муз-ТВ", "Муз ТВ"),
+        listOf("RTR Planeta", "RTR-Planeta", "RTRPlaneta") to listOf("РТР Планета", "РТР-Планета"),
+        listOf("Match TV") to listOf("Матч ТВ", "Матч!"),
+        listOf("TV-3 Russia", "TV3 Russia") to listOf("ТВ-3", "ТВ3")
+    )
+
+    private val ALIASES: Map<String, List<String>> by lazy {
+        val map = HashMap<String, List<String>>()
+        for ((latin, cyrillic) in ALIAS_TABLE) {
+            val target = cyrillic.flatMap { baseKeys(it) }.distinct()
+            for (name in latin) for (k in baseKeys(name)) map[k] = target
+        }
+        map
+    }
+
+    /** Ключи для поиска: полный и (если осмысленный) без слов «канал»/«channel»; для известных русских каналов — ещё и русские. */
     fun keys(raw: String): List<String> {
+        val base = baseKeys(raw)
+        val extra = base.firstNotNullOfOrNull { ALIASES[it] } ?: return base
+        return base + extra.filter { it !in base }
+    }
+
+    private fun baseKeys(raw: String): List<String> {
         val t = tokens(raw)
         if (t.isEmpty()) return emptyList()
         val full = t.sorted().joinToString(" ")

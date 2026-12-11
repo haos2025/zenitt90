@@ -40,7 +40,7 @@ object ChannelClassifier {
     private val ADULT_TOKENS = setOf("sex", "venus", "xxx", "porn")
     private val FASHION_STEMS = listOf(
         "fashion", "мода", "моды", "моде", "моду", "модел", "glamour", "стиль", "beauty", "красот", "couture", "vogue",
-        "runway", "подиум", "lingerie", "белье", "luxury", "haute"
+        "runway", "подиум", "lingerie", "белье", "luxury"
     )
     private val FASHION_TOKENS = setOf("ftv", "models", "model")
     private val BLOGGER_STEMS = listOf(
@@ -68,14 +68,29 @@ object ChannelClassifier {
         return false
     }
 
+    /** Фраза целиком: перед ней и после неё не буква/цифра («tv rain» не находится в «tv rainbow», «russia 1» — в «russia 10»). */
+    private fun containsPhrase(text: String, phrase: String): Boolean {
+        var i = text.indexOf(phrase)
+        while (i >= 0) {
+            val end = i + phrase.length
+            if ((i == 0 || !text[i - 1].isLetterOrDigit()) && (end >= text.length || !text[end].isLetterOrDigit())) return true
+            i = text.indexOf(phrase, i + 1)
+        }
+        return false
+    }
+
     private fun has(text: String, toks: Set<String>, stems: List<String>, tokenList: Set<String>): Boolean =
         stems.any { containsStem(text, it) } || toks.any { it in tokenList }
+
+    // «Adult Swim», «Adult Animation», «Pop Adult» (жанр музыки) — не 18+.
+    private val NOT_ADULT = Regex("adult[ -](swim|animation|contemporary|education|learning)|(pop|hits|rock|urban) adult")
 
     /** Тема по названию и категории; null — обычный канал. Порядок важен: сначала самое «особое». */
     fun theme(name: String?, category: String?): ChannelTheme? {
         val text = " " + norm(name) + " | " + norm(category) + " "
         val toks = tokens(text)
-        if (ChannelCategorizer.isAdultCategory(category) || has(text, toks, ADULT_STEMS, ADULT_TOKENS)) return ChannelTheme.ADULT
+        val adultText = NOT_ADULT.replace(text, " ")
+        if (ChannelCategorizer.isAdultCategory(category) || has(adultText, tokens(adultText), ADULT_STEMS, ADULT_TOKENS)) return ChannelTheme.ADULT
         if (has(text, toks, FASHION_STEMS, FASHION_TOKENS)) return ChannelTheme.FASHION
         if (has(text, toks, BLOGGER_STEMS, emptySet())) return ChannelTheme.BLOGGER
         if (has(text, toks, MUSIC_STEMS, MUSIC_TOKENS)) return ChannelTheme.MUSIC
@@ -88,7 +103,23 @@ object ChannelClassifier {
 
     // ---------- язык ----------
 
-    private val RU_MARKERS = setOf("ru", "rus", "russian", "рус", "русский", "русская", "русское", "multi", "mlt", "dub", "дубляж", "многоязычный", "bilingual")
+    private val RU_MARKERS = setOf(
+        "ru", "rus", "russian", "рус", "русский", "русская", "русское", "multi", "mlt", "dub", "дубляж", "многоязычный", "bilingual",
+        // Транслитерация: «TV Mana Russkiy», «Russkoe Radio».
+        "russkiy", "russkij", "russkii", "russkoe", "russkaya", "russkoye", "russkie"
+    )
+    // Русскоязычные вещатели, которые вещают и за границей (в мировых списках у них код чужой страны в tvg-id).
+    // Названия латиницей; только однозначные — «NTV», «TNT», «STS», «Match» есть и у других стран, их здесь нет.
+    private val RU_BROADCASTER_PHRASES = listOf(
+        "rossiya", "rossija", "rossiia", "russia 1", "russia 24", "russia k", "russia-1", "russia-24", "russia-k",
+        "pervyj kanal", "pervy kanal", "perviy kanal", "pervyi kanal", "pervyy kanal", "channel one russia", "channel 1 russia",
+        "first channel russia", "first channel worldwide", "channel one worldwide",
+        "ntv mir", "ntv-mir", "ntvmir", "ntv russia", "rtr planeta", "rtr-planeta", "rtrplaneta",
+        "ren tv", "rentv", "pyatnitsa", "pjatnica", "piatnitsa", "tv centr", "tv-centr", "tvcentr", "muz tv", "muz-tv", "muztv",
+        "karusel", "domashniy", "domashnij", "domashnii", "mir 24", "mir24", "sts love", "sts kids", "ctc love", "ctc kids",
+        "tnt4", "tnt music", "tnt premier", "tnt-premier", "rtvi", "current time tv", "tv rain", "dozhd", "israel plus", "9 kanal",
+        "first baltic channel", "pervyj baltijskij", "pervyi baltiiskii", "nostalgia tv russia", "russian musicbox", "shanson tv"
+    )
     private val RU_CATEGORY_STEMS = listOf("росси", "russia", "русск", "russian", "россия")
 
     // Слова категорий/названий → код страны. Короткие слова сверяются целиком (токен), длинные — по вхождению.
@@ -148,12 +179,45 @@ object ChannelClassifier {
         "amedia", "euronews", "2x2", "ren tv", "rentv", "perviy", "pervyj", "rossiya", "russia", "rtr", "karusel", "multimir"
     )
 
-    fun language(name: String?, category: String?, keep: Set<String>): Lang {
+    /** Страна и «фид» из tvg-id вида «Name.cc@Feed» (список iptv-org): «DW.de@Russian» → страна DE, фид «russian». */
+    class TvgParts(val country: String?, val feed: String?)
+
+    private val TVG_ID = Regex("^[^.@\\s]+(?:\\.[^.@\\s]+)*\\.([A-Za-z]{2})(?:@([^@\\s]+))?$")
+    // Двухбуквенные «домены», которые чаще встречаются как не-страны.
+    private val NOT_COUNTRY = setOf("TV", "FM", "CC", "WS")
+    private val COUNTRY_CODES: Set<String> = (
+        "AD AE AF AG AL AM AO AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BM BN BO BR BS BT BW BY BZ CA CD CF CG CH CI CK CL CM CN CO CR CU CV CW CY CZ " +
+        "DE DJ DK DM DO DZ EC EE EG ER ES ET FI FJ FK FO FR GA GB GD GE GF GH GI GL GM GN GP GQ GR GT GU GW GY HK HN HR HT HU ID IE IL IM IN IQ IR IS IT JE JM JO JP " +
+        "KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV MA MC MD ME MG MK ML MM MN MO MQ MR MT MU MV MW MX MY MZ NA NC NE NG NI NL NO NP NZ OM " +
+        "PA PE PF PG PH PK PL PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SI SK SL SM SN SO SR SS SV SY SZ TC TD TG TH TJ TL TM TN TR TT TW TZ " +
+        "UA UG UK US UY UZ VA VC VE VG VI VN VU WF XK YE YT ZA ZM ZW " +
+        "AI AQ BL BQ BV CX EH GG GS HM IO LY MF MH MP MS NF NR NU PM PN SH SJ SX TF TK TO UM"
+        ).split(' ').toSet()
+    private val RU_FEEDS = setOf("russian", "russia", "rus")
+
+    /**
+     * Разбор id канала из плейлиста с tvg-id («ch_tvg_<tvg-id>»). null — id другого вида или в нём нет кода страны
+     * (тогда язык определяется по названию и категории, как раньше).
+     */
+    fun tvgParts(channelId: String?): TvgParts? {
+        val id = channelId ?: return null
+        if (!id.startsWith("ch_tvg_")) return null
+        val m = TVG_ID.find(id.substring(7)) ?: return null
+        val cc = m.groupValues[1].uppercase()
+        val feed = m.groupValues[2].ifEmpty { null }?.lowercase()
+        val country = cc.takeIf { it in COUNTRY_CODES && it !in NOT_COUNTRY }
+        if (country == null && feed == null) return null
+        return TvgParts(country, feed)
+    }
+
+    fun language(name: String?, category: String?, keep: Set<String>, tvg: TvgParts? = null): Lang {
         val n = norm(name)
         val c = norm(category)
         val nameTokens = tokens(n)
         // 1. Явная пометка русскоязычного/многоязычного канала.
-        if (nameTokens.any { it in RU_MARKERS } || RU_CATEGORY_STEMS.any { c.contains(it) }) return Lang.RUSSIAN
+        if (nameTokens.any { it in RU_MARKERS } || RU_CATEGORY_STEMS.any { c.contains(it) } || tvg?.feed?.let { it in RU_FEEDS } == true) return Lang.RUSSIAN
+        val nameWithSpaces = " $n"
+        if (RU_BROADCASTER_PHRASES.any { containsPhrase(nameWithSpaces, it) }) return Lang.RUSSIAN
         val raw = name.orEmpty()
         // 2. Чужая письменность.
         if (raw.any { isForeignScript(it) }) return Lang.FOREIGN
@@ -162,7 +226,7 @@ object ChannelClassifier {
         if (n.any { it == 'ў' }) return if ("BY" in keep) Lang.RUSSIAN else Lang.FOREIGN
         if (n.any { it in "әғқңөұүһ" }) return if ("KZ" in keep) Lang.RUSSIAN else Lang.FOREIGN
         val suffix = ChannelNameParts.parse(raw).country
-        val country = suffix ?: countryOf(c)
+        val country = suffix ?: tvg?.country ?: countryOf(c)
         // 4. Кириллица: русский, кроме украинских по стране.
         if (n.any { it in 'а'..'я' }) {
             return if (country != null && country in CYRILLIC_FOREIGN && country !in keep) Lang.FOREIGN else Lang.RUSSIAN
@@ -179,8 +243,17 @@ object ChannelClassifier {
         return Lang.UNKNOWN
     }
 
+    private val RU_LANGUAGE_TAGS = setOf("russian", "rus", "ru", "русский", "russkiy")
+
+    /** Язык из tvg-language («Russian», «English;Russian») содержит русский. */
+    fun isRussianLanguageTag(tag: String?): Boolean {
+        if (tag.isNullOrBlank()) return false
+        return norm(tag).split(';', ',', '/', '|', ' ').any { it.trim() in RU_LANGUAGE_TAGS }
+    }
+
     // ---------- EPG ----------
 
+    private val BRACKET_TAGS = Regex("\\[[^\\]]*\\]")
     private val NO_EPG_MARKERS = listOf(
         "24/7", "24x7", "24х7", "24/24", "тест", "test", "резерв", "reserve", "backup", "webcam", "веб-камер", "вебкамер", "радио", "radio"
     )
@@ -188,7 +261,8 @@ object ChannelClassifier {
     /** Нет смысла грузить программу: 18+, мода, блогеры, природа/«камин», радио, 24/7-петли, тестовые и резервные. */
     fun epgPointless(name: String?, category: String?, theme: ChannelTheme?): Boolean {
         if (theme == ChannelTheme.ADULT || theme == ChannelTheme.FASHION || theme == ChannelTheme.BLOGGER || theme == ChannelTheme.NATURE) return true
-        val text = norm(name) + " | " + norm(category)
+        // «[Not 24/7]» значит «НЕ круглосуточный» — это обычный канал с программой, а не 24/7-петля.
+        val text = norm(BRACKET_TAGS.replace(name.orEmpty(), " ")) + " | " + norm(category)
         return NO_EPG_MARKERS.any { text.contains(it) }
     }
 }
@@ -224,6 +298,8 @@ class SpecialChannelsStore(context: Context) {
  */
 class ChannelPolicy(context: Context, private val store: HiddenChannelsStore) {
     private val prefs = context.getSharedPreferences("channel_policy", Context.MODE_PRIVATE)
+    /** Каналы доверенных источников и с языком Russian: автоскрытие их не трогает. */
+    val trusted = TrustedChannelsStore(context)
     private val specialPrefs = context.applicationContext.getSharedPreferences(SpecialChannelsStore.FILE, Context.MODE_PRIVATE)
     @Volatile private var specialIds: Set<String> = specialPrefs.getStringSet(SpecialChannelsStore.KEY, emptySet()).orEmpty().toSet()
     // Слушатель хранится в поле: SharedPreferences держит на него только слабую ссылку.
@@ -239,17 +315,30 @@ class ChannelPolicy(context: Context, private val store: HiddenChannelsStore) {
         set(v) { field = v; cache.clear(); prefs.edit().putBoolean("keep_neighbors", v).apply() }
     @Volatile var skipEpgExtras: Boolean = prefs.getBoolean("skip_epg_extras", true)
         set(v) { field = v; prefs.edit().putBoolean("skip_epg_extras", v).apply() }
+    /**
+     * Скрывать ли музыкальные/радио-каналы других стран. По умолчанию выключено (как и было): музыка понятна без языка.
+     * Для больших мировых плейлистов (сотни музыкальных каналов) можно включить.
+     */
+    @Volatile var hideForeignMusic: Boolean = prefs.getBoolean("hide_foreign_music", false)
+        set(v) { field = v; cache.clear(); prefs.edit().putBoolean("hide_foreign_music", v).apply() }
 
     private class Info(val autoHide: Boolean, val epgPointless: Boolean)
     private val cache = ConcurrentHashMap<String, Info>()
 
     private fun keep(): Set<String> = if (keepNeighbors) setOf("RU", "KZ", "BY", "KG") else setOf("RU")
 
-    private fun info(name: String, category: String?): Info = cache.getOrPut(name + "\u0000" + category.orEmpty()) {
+    private fun info(id: String, name: String, category: String?): Info {
+        val tvg = ChannelClassifier.tvgParts(id)
+        val key = name + "\u0000" + category.orEmpty() + "\u0000" + (tvg?.country ?: "") + "@" + (tvg?.feed ?: "")
+        return cache.getOrPut(key) { computeInfo(name, category, tvg) }
+    }
+
+    private fun computeInfo(name: String, category: String?, tvg: ChannelClassifier.TvgParts?): Info {
         val theme = ChannelClassifier.theme(name, category)
-        val lang = ChannelClassifier.language(name, category, keep())
-        Info(
-            autoHide = lang == ChannelClassifier.Lang.FOREIGN && theme == null,
+        val lang = ChannelClassifier.language(name, category, keep(), tvg)
+        return Info(
+            autoHide = lang == ChannelClassifier.Lang.FOREIGN &&
+                (theme == null || (hideForeignMusic && theme == ChannelTheme.MUSIC)),
             epgPointless = ChannelClassifier.epgPointless(name, category, theme)
         )
     }
@@ -257,8 +346,8 @@ class ChannelPolicy(context: Context, private val store: HiddenChannelsStore) {
     /** Скрыт ли канал автоматически как нерусский (ручное решение пользователя и список «Особые» отменяют автоскрытие). */
     fun isAutoHidden(id: String, name: String, category: String?): Boolean {
         if (!autoHideForeign) return false
-        if (id in specialIds || store.hasChannelDecision(id) || store.hasCategoryDecision(category)) return false
-        return info(name, category).autoHide
+        if (id in specialIds || trusted.contains(id) || store.hasChannelDecision(id) || store.hasCategoryDecision(category)) return false
+        return info(id, name, category).autoHide
     }
 
     /** Не грузить программу передач для канала: скрытые (вручную, категорией, автоскрытием, PIN-ом), «Особые» и «безпрограммные». */
@@ -266,6 +355,6 @@ class ChannelPolicy(context: Context, private val store: HiddenChannelsStore) {
         if (!skipEpgExtras) return false
         if (id in specialIds) return true
         if (store.isChannelHidden(id) || store.isCategoryHidden(category) || isAutoHidden(id, name, category)) return true
-        return info(name, category).epgPointless
+        return info(id, name, category).epgPointless
     }
 }

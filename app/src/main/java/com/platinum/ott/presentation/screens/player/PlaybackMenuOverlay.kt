@@ -1,5 +1,6 @@
 package com.platinum.ott.presentation.screens.player
 
+import com.platinum.ott.presentation.components.zenithFocusBorder
 import com.platinum.ott.ui.theme.ZenithOnSurface
 import com.platinum.ott.core.SUBTITLE_SETTINGS
 import com.platinum.ott.core.SubtitleStyleStore
@@ -35,8 +36,6 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.*
 import com.platinum.ott.core.platform.ZenithDimens
 import com.platinum.ott.core.platform.safeRequestFocus
-import com.platinum.ott.core.subtitles.AiSource
-import com.platinum.ott.core.subtitles.AutoSubtitleState
 import com.platinum.ott.domain.model.StreamVariant
 import com.platinum.ott.ui.theme.*
 
@@ -74,7 +73,9 @@ import com.platinum.ott.ui.theme.*
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun PlaybackMenuOverlay(
-    tab: PlaybackMenuTab,
+    requestedTab: PlaybackMenuTab,
+    // Эфир/архив: вкладка «Субт.» нужна, только если у канала/передачи есть дорожки (как на телефоне).
+    isLiveLike: Boolean = false,
     onTabChange: (PlaybackMenuTab) -> Unit,
     variants: List<StreamVariant>,
     currentVariant: StreamVariant,
@@ -88,11 +89,6 @@ fun PlaybackMenuOverlay(
     onSelectSubtitle: (TrackOption) -> Unit,
     onDisableSubtitles: () -> Unit,
     onRequestExternalSubtitleFromPhone: () -> Unit,
-    // PROMPT_SUBTITLES.md, подзадача 8 — ручной переключатель "Субтитры"
-    // (распознавание речи), отдельная сущность от subtitlesEnabled выше
-    // (тот про уже существующие встроенные/внешние дорожки).
-    autoSubtitleState: AutoSubtitleState,
-    onToggleAutoSubtitles: () -> Unit,
     playbackSpeed: Float,
     onSelectSpeed: (Float) -> Unit,
     onDismiss: () -> Unit,
@@ -105,7 +101,12 @@ fun PlaybackMenuOverlay(
     // строке), вкладки НЕ фокусируются — Влево/Вправо переключают вкладки,
     // Вверх/Вниз ходят по строкам, OK выбирает и закрывает меню.
     // Одна аудиодорожка — выбирать не из чего: вкладка «Аудио» скрыта.
-    val tabs = PlaybackMenuTab.values().toList().filter { it != PlaybackMenuTab.AUDIO || audioTracks.isNotEmpty() }
+    val showSubtitlesTab = !isLiveLike || subtitleTracks.isNotEmpty() || subtitlesEnabled
+    val tabs = PlaybackMenuTab.values().toList().filter {
+        (it != PlaybackMenuTab.AUDIO || audioTracks.isNotEmpty()) && (it != PlaybackMenuTab.SUBTITLES || showSubtitlesTab)
+    }
+    // Если запомненная вкладка исчезла (сменили канал на тот, где нет субтитров/аудио) — открываем «Качество».
+    val tab = if (requestedTab in tabs) requestedTab else PlaybackMenuTab.QUALITY
     val listFocus = remember { FocusRequester() }
     val listState = rememberLazyListState()
     // Индекс строки, на которую ставим фокус при открытии вкладки.
@@ -174,6 +175,7 @@ fun PlaybackMenuOverlay(
                     onClick = onDismiss,
                     shape = ClickableSurfaceDefaults.shape(ZenithShapePill),
                     colors = ClickableSurfaceDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = ZenithFocusContainerActive),
+                    border = zenithFocusBorder(ZenithShapePill),
                     // См. комментарий у MenuRow ниже — тот же фикс оверфлоу
                     // подсветки за скруглённый край узкой панели (320dp).
                     scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)
@@ -194,7 +196,7 @@ fun PlaybackMenuOverlay(
             ) {
                 MenuTabButton("Качество", tab == PlaybackMenuTab.QUALITY, Modifier.weight(1f)) { onTabChange(PlaybackMenuTab.QUALITY) }
                 if (audioTracks.isNotEmpty()) MenuTabButton("Аудио", tab == PlaybackMenuTab.AUDIO, Modifier.weight(1f)) { onTabChange(PlaybackMenuTab.AUDIO) }
-                MenuTabButton("Субт.", tab == PlaybackMenuTab.SUBTITLES, Modifier.weight(1f)) { onTabChange(PlaybackMenuTab.SUBTITLES) }
+                if (showSubtitlesTab) MenuTabButton("Субт.", tab == PlaybackMenuTab.SUBTITLES, Modifier.weight(1f)) { onTabChange(PlaybackMenuTab.SUBTITLES) }
                 MenuTabButton("Скор.", tab == PlaybackMenuTab.SPEED, Modifier.weight(1f)) { onTabChange(PlaybackMenuTab.SPEED) }
             }
             Spacer(Modifier.height(ZenithDimens.paddingM))
@@ -210,22 +212,7 @@ fun PlaybackMenuOverlay(
                         itemsIndexed(audioTracks) { i, t -> MenuRow(t.label, null, t.isSelected, focus = if (i == focusIdx) listFocus else null) { onSelectAudio(t) } }
                     }
                     PlaybackMenuTab.SUBTITLES -> {
-                        // PROMPT_SUBTITLES.md, подзадача 8 — первая строка,
-                        // над "Выключены"/списком дорожек: включает не
-                        // конкретную дорожку, а весь механизм автосубтитров
-                        // (оркестратор, подзадача 6). subLabel показывает,
-                        // на каком шаге приоритета источников он сейчас
-                        // находится — минимальная версия "явного индикатора"
-                        // из промта, полноценный вариант — подзадача 9.
-                        item {
-                            MenuRow(
-                                label = "Автосубтитры",
-                                subLabel = autoSubtitleStatusLabel(autoSubtitleState),
-                                isSelected = autoSubtitleState != AutoSubtitleState.Off,
-                                focus = listFocus
-                            ) { onToggleAutoSubtitles() }
-                        }
-                        item { MenuRow("Выключены", null, !subtitlesEnabled && autoSubtitleState == AutoSubtitleState.Off) { onDisableSubtitles() } }
+                        item { MenuRow("Выключены", null, !subtitlesEnabled, focus = listFocus) { onDisableSubtitles() } }
                         // Равноправный пункт списка, не поле ввода снизу —
                         // единственный способ получить субтитры-ПЕРЕВОД на
                         // другой язык (встроенные дорожки — это язык
@@ -265,21 +252,6 @@ fun PlaybackMenuOverlay(
     }
 }
 
-// PROMPT_SUBTITLES.md, подзадача 8 — то же самое сопоставление статуса в
-// текст нужно и на TV (здесь), и на телефоне (PhonePlayerController.kt) —
-// не общий файл, т.к. это единственное пересечение между двумя иначе
-// полностью раздельными UI-иерархиями (TV Compose vs обычный Compose
-// Material3), заводить общий модуль ради одной строчки избыточно.
-private fun autoSubtitleStatusLabel(state: AutoSubtitleState): String? = when (state) {
-    AutoSubtitleState.Off -> null
-    AutoSubtitleState.SearchingOpenSubtitles -> "Ищем готовые субтитры…"
-    is AutoSubtitleState.UsingOpenSubtitles -> "OpenSubtitles (${state.language})"
-    is AutoSubtitleState.GeneratingAi -> when (state.source) {
-        AiSource.CLOUD -> "Распознаём (облако)…" + (state.detail?.let { " · $it" } ?: "")
-    }
-    is AutoSubtitleState.Error -> "Ошибка: ${state.message}"
-}
-
 @OptIn(ExperimentalTvMaterial3Api::class) @Composable
 private fun EmptyHint(text: String) {
     Text(text, color = ZenithOnSurface.copy(0.4f), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(ZenithDimens.paddingM))
@@ -295,6 +267,7 @@ private fun MenuTabButton(label: String, selected: Boolean, modifier: Modifier =
             containerColor = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
             focusedContainerColor = if (selected) MaterialTheme.colorScheme.primary else ZenithFocusContainerActive
         ),
+        border = zenithFocusBorder(ZenithShapeSmall),
         // Реальный аудит пульта (тот же класс бага, что уже чинили в
         // SettingsScreen.kt/SourcesScreen.kt): по умолчанию у tv-material3
         // Surface фокус ещё и увеличивает сам компонент (~10%, "pop") —
@@ -323,6 +296,7 @@ private fun MenuRow(
             containerColor = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent,
             focusedContainerColor = ZenithFocusContainerActive
         ),
+        border = zenithFocusBorder(ZenithShapeMedium),
         // Реальный аудит пульта: строка на всю ширину узкой (320dp) панели
         // почти впритык к её скруглённой рамке — стандартный "pop"-эффект
         // tv-material3 Surface при фокусе (~10% увеличение) вылезал бы за

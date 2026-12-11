@@ -61,7 +61,7 @@ class SeriesUpdateWorker @AssistedInject constructor(
                 }
             }
             Result.success()
-        } catch (e: Exception) { Result.retry() }
+        } catch (e: Exception) { com.platinum.ott.core.AppLog.e("Фон", "Проверка новых серий: сбой, повтор позже", e); Result.retry() }
     }
 
     private fun notifyNewEpisode(seriesTitle: String, season: Int, episode: Int, contentId: String) {

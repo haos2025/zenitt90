@@ -336,7 +336,12 @@ abstract class ZenithDatabase : RoomDatabase() {
                         SYNC_TRIGGERS_SQL.forEach { db.execSQL(it) }
                     }
                 })
-                .fallbackToDestructiveMigration() // остаётся как сетка безопасности для НЕзапланированных скачков версии
+                // Миграции цепочкой покрывают 4→22. Раньше стояло общее fallbackToDestructiveMigration(): забытая миграция
+                // в будущей версии молча стирала бы у пользователей источники, избранное и историю. Теперь стирание
+                // только там, где миграций заведомо нет: версии 1–3 (до цепочки) и откат на более старую версию.
+                // Пропущенная миграция проявится сразу падением при проверке сборки, а не потерей данных у людей.
+                .fallbackToDestructiveMigrationFrom(true, 1, 2, 3)
+                .fallbackToDestructiveMigrationOnDowngrade(true)
                 .build().also { INSTANCE = it }
         }
     }

@@ -53,13 +53,46 @@ class MainActivity : ComponentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    // Новый intent, пришедший в уже запущенное приложение (см. onNewIntent и LaunchedEffect в setContent).
+    private var newIntentState by mutableStateOf<Intent?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        newIntentState = intent
+    }
+
+    /** Экран назначения для диплинка zenith://…, системного поиска; null — обычный запуск. */
+    private fun routeFor(intent: Intent?): String? {
+        val uri = intent?.data
+        val isZenith = uri?.scheme == "zenith"
+        val playerId = if (isZenith && uri?.host == "player") uri.getQueryParameter("id") else null
+        val detailId = if (isZenith && uri?.host == "detail") uri.getQueryParameter("id") else null
+        // zenith://series?id=... — уведомление о новой серии ведёт сразу к сериалу.
+        val seriesId = if (isZenith && uri?.host == "series") uri.getQueryParameter("id") else null
+        // ACTION_SEARCH (голосовой/текстовый ввод в системном поиске) — на экран поиска с введённым текстом.
+        val searchQuery = if (intent?.action == Intent.ACTION_SEARCH) intent.getStringExtra(SearchManager.QUERY) else null
+        return when {
+            playerId != null -> "player/$playerId"
+            detailId != null -> "detail/$detailId"
+            seriesId != null -> "series/$seriesId"
+            !searchQuery.isNullOrBlank() -> "search?q=${java.net.URLEncoder.encode(searchQuery, "UTF-8")}"
+            else -> null
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val context = this
         val isTv = isTV(context)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ActivityCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+        // На ТВ системный диалог разрешения на уведомления только мешает (уведомлений на приставке никто не видит),
+        // на телефоне спрашиваем один раз, а не при каждом запуске, пока разрешение не выдано.
+        val flags = getSharedPreferences("app_flags", MODE_PRIVATE)
+        if (!isTv && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ActivityCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+            !flags.getBoolean("notif_permission_asked", false)) {
+            flags.edit().putBoolean("notif_permission_asked", true).apply()
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
 
@@ -77,40 +110,17 @@ class MainActivity : ComponentActivity() {
             ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
 
-        val intentUri = intent?.data
-        val deepLinkMovieId = if (intentUri?.scheme == "zenith" && intentUri.host == "player")
-            intentUri.getQueryParameter("id") else null
-        val deepLinkDetailId = if (intentUri?.scheme == "zenith" && intentUri.host == "detail")
-            intentUri.getQueryParameter("id") else null
-        // zenith://series?id=... — раньше уведомление о новой серии просто
-        // открывало главный экран без деталей (диплинка на сериал не
-        // существовало). Теперь есть SeriesEpisodesScreen — ведём сразу туда.
-        val deepLinkSeriesId = if (intentUri?.scheme == "zenith" && intentUri.host == "series")
-            intentUri.getQueryParameter("id") else null
-        // Раньше ACTION_SEARCH долетал сюда, но дальше никуда не вёл — в
-        // приложении не было ни одного экрана поиска, чтобы передать
-        // введённый текст. Теперь есть SearchScreen/PhoneSearchScreen.
-        val searchQuery = if (intent?.action == Intent.ACTION_SEARCH)
-            intent.getStringExtra(SearchManager.QUERY) else null
-        // Раньше здесь была проверка ServiceLocator.checkAuthUseCase.execute()
-        // (= есть ли сохранённый M3U/Xtream) — при её отсутствии всегда вело
-        // на "setup", и попасть на home было нельзя, пока не введён плейлист.
-        // Это не учитывало, что бэкенд-каталог ("архив") — независимый
-        // источник контента, не требующий вообще никакой авторизации, и
-        // HomeViewModel уже готов работать без плейлиста (getPlaylistCatalog
-        // просто возвращает пустой список, если M3U/Xtream не настроены —
-        // см. HomeViewModel.kt). Раз есть что показать без входа, "setup" не
-        // должен быть обязательным шагом — экран настройки source'а по
-        // прежнему доступен из Настроек (SettingsScreen → "Подключить
-        // источник") для тех, кто хочет добавить свой M3U/Xtream поверх.
-        val startDestination = when {
-            deepLinkMovieId != null -> "player/$deepLinkMovieId"
-            deepLinkDetailId != null -> "detail/$deepLinkDetailId"
-            deepLinkSeriesId != null -> "series/$deepLinkSeriesId"
-            !searchQuery.isNullOrBlank() -> "search?q=${java.net.URLEncoder.encode(searchQuery, "UTF-8")}"
-            else -> "home"
-        }
+        val startDestination = routeFor(intent) ?: "home"
         setContent {
+            val navController = androidx.navigation.compose.rememberNavController()
+            // Повторное открытие приложения ссылкой/голосовым поиском/уведомлением, пока оно уже запущено
+            // (launchMode=singleTask): вместо второго экземпляра Activity переходим на нужный экран в текущем.
+            val pending = newIntentState
+            LaunchedEffect(pending) {
+                if (pending == null) return@LaunchedEffect
+                newIntentState = null
+                routeFor(pending)?.let { route -> navController.navigate(route) { launchSingleTop = true } }
+            }
             // Раньше ZenithTheme брал только системную тему, пользовательский
             // переключатель в настройках ни на что не влиял. Раньше поток брался
             // из ServiceLocator.darkThemeFlow — теперь темой владеет Hilt-синглтон
@@ -134,6 +144,7 @@ class MainActivity : ComponentActivity() {
                         ZenithNavHost(
                             startDestination = startDestination,
                             isTV = isTv,
+                            navController = navController,
                             modifier = Modifier.fillMaxSize().background(ZenithBackground)
                         )
                     }
@@ -141,6 +152,7 @@ class MainActivity : ComponentActivity() {
                     ZenithNavHost(
                         startDestination = startDestination,
                         isTV = isTv,
+                        navController = navController,
                         modifier = Modifier.fillMaxSize().background(ZenithBackground)
                     )
                 }

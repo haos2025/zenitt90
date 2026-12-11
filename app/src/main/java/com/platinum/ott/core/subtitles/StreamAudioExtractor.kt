@@ -19,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import com.platinum.ott.core.proxy.withGeoFallback
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
@@ -79,7 +80,8 @@ class StreamAudioExtractor(private val context: Context) {
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
-        .build()
+        // Тот же перехватчик и та же память о закрытых хостах, что у плеера: закрытый по гео канал не молчит и в субтитрах.
+        .withGeoFallback(com.platinum.ott.core.proxy.ProxyPool.get(context))
 
     /** Короткое описание ошибки извлечения: код Media3 и причина (нужно, чтобы понять, чем недоволен источник). */
     fun describeError(t: Throwable?): String {
@@ -109,7 +111,7 @@ class StreamAudioExtractor(private val context: Context) {
                 val client = if (isLocalHost(request.streamUrl)) okHttpClient.newBuilder().readTimeout(60, TimeUnit.SECONDS).build() else okHttpClient
                 // Те же заголовки, что у плеера. Без User-Agent запрос уходил как «okhttp», и часть CDN его отклоняла.
                 val headers = if (request.headers.keys.any { it.equals("User-Agent", ignoreCase = true) }) request.headers
-                    else request.headers + ("User-Agent" to "ZenithOTT/1.0 (Linux;Android) ExoPlayerLib/media3")
+                    else request.headers + ("User-Agent" to com.platinum.ott.core.PlaybackPrefs.userAgent)
                 val dataSourceFactory = DataSource.Factory {
                     OkHttpDataSource.Factory(client)
                         .setDefaultRequestProperties(headers)

@@ -127,7 +127,7 @@ class PlaylistSourceRepository(
         if (source.type != "m3u") return@withContext emptyList()
         val file = m3uBodyFile(source)
         if (!file.exists()) return@withContext emptyList()
-        val parsed = M3uPlaylistParser.parseEntries(file.readText())
+        val parsed = M3uPlaylistParser.parseEntries(file)
         val overrides = EntryClassifier.parseOverrides(source.groupOverrides)
         val kinds = EntryClassifier.classifyAll(parsed, source.contentKind, overrides)
         val counts = LinkedHashMap<String, IntArray>()
@@ -224,6 +224,42 @@ class PlaylistSourceRepository(
         )
         sourceDao.upsert(entity)
         entity
+    }
+
+    /** Итог подключения открытых источников: сколько добавлено, сколько уже было, сколько загрузилось и каналов всего. */
+    data class OpenSourcesResult(val added: Int, val alreadyPresent: Int, val loaded: Int, val failed: Int, val channels: Int)
+
+    /**
+     * Подключает открытые русскоязычные источники (см. [com.platinum.ott.data.playlist.OpenSources]) как обычные
+     * источники «только каналы» и сразу загружает. Уже подключённые (по ссылке) пропускаются. Работа идёт в фоне
+     * репозитория — уход с экрана её не прерывает; [onProgress] получает текст хода загрузки.
+     */
+    suspend fun addOpenRussianSources(onProgress: (String) -> Unit = {}): OpenSourcesResult =
+        backgroundScope.async { doAddOpenRussianSources(onProgress) }.await()
+
+    private suspend fun doAddOpenRussianSources(onProgress: (String) -> Unit): OpenSourcesResult {
+        val existing = sourceDao.getAll().mapNotNull { it.url }.map { com.platinum.ott.data.playlist.OpenSources.normalize(it) }.toSet()
+        val added = ArrayList<PlaylistSourceEntity>()
+        var present = 0
+        for (entry in com.platinum.ott.data.playlist.OpenSources.RUSSIAN_SPEAKING) {
+            if (com.platinum.ott.data.playlist.OpenSources.normalize(entry.url) in existing) { present++; continue }
+            added.add(addM3uUrlSource(entry.label, entry.url, isLiveChannels = true))
+        }
+        var loaded = 0
+        var failed = 0
+        var channels = 0
+        added.forEachIndexed { i, source ->
+            onProgress("Загружаю «${source.label}» (${i + 1} из ${added.size})…")
+            refresh(source.id, forceRefresh = true)
+            val status = sourceDao.getById(source.id)?.lastRefreshStatus
+            val count = runCatching { channelMatchingRepository.countStreamsBySource(source.id) }.getOrDefault(0)
+            if (status == "ok" && count > 0) { loaded++; channels += count } else {
+                failed++
+                com.platinum.ott.core.AppLog.w("sources", "Открытый источник «${source.label}» не загрузился: ${status ?: "нет ответа"}")
+            }
+        }
+        com.platinum.ott.core.AppLog.i("sources", "Открытые источники: добавлено ${added.size}, уже было $present, загружено $loaded, ошибок $failed, каналов $channels")
+        return OpenSourcesResult(added.size, present, loaded, failed, channels)
     }
 
     /** См. заголовок класса — снапшот копируется один раз при добавлении. */
@@ -419,17 +455,18 @@ class PlaylistSourceRepository(
             when (source.type) {
                 "m3u" -> {
                     val url = source.url ?: return@withContext
-                    val body = if (url.startsWith("file://")) {
-                        File(url.removePrefix("file://")).readText()
+                    if (url.startsWith("file://")) {
+                        // Локальный файл разбирается потоково, без чтения целиком в память.
+                        processM3uFile(source, sourceId, File(url.removePrefix("file://")))
                     } else {
-                        downloadTextWithProgress(url)
+                        val body = downloadTextWithProgress(url)
+                        // Тело плейлиста по ссылке сохраняем рядом со снапшотами файловых источников —
+                        // чтобы пересчитать разведение (переопределение группы) без повторной загрузки.
+                        if (body.isNotBlank()) {
+                            runCatching { bodySnapshotFile(sourceId).writeText(body) }
+                        }
+                        processM3uBody(source, sourceId, body)
                     }
-                    // Тело плейлиста по ссылке сохраняем рядом со снапшотами файловых источников —
-                    // чтобы пересчитать разведение (переопределение группы) без повторной загрузки.
-                    if (!url.startsWith("file://") && body.isNotBlank()) {
-                        runCatching { bodySnapshotFile(sourceId).writeText(body) }
-                    }
-                    processM3uBody(source, sourceId, body)
                 }
                 "xtream" -> {
                     val host = source.host; val user = source.username; val pass = source.password
@@ -489,9 +526,17 @@ class PlaylistSourceRepository(
      */
     private suspend fun processM3uBody(source: PlaylistSourceEntity, sourceId: String, body: String) {
         _refreshProgress.value = "Разбираю плейлист…"
-        val parsed = M3uPlaylistParser.parseEntries(body)
+        processM3uParsed(source, sourceId, M3uPlaylistParser.parseEntries(body), M3uPlaylistParser.parseEpgUrl(body))
+    }
+
+    /** То же для файла на диске (снапшот или локальный файл): разбор построчно, файл целиком в память не читается. */
+    private suspend fun processM3uFile(source: PlaylistSourceEntity, sourceId: String, file: File) {
+        _refreshProgress.value = "Разбираю плейлист…"
+        processM3uParsed(source, sourceId, M3uPlaylistParser.parseEntries(file), M3uPlaylistParser.parseEpgUrl(file))
+    }
+
+    private suspend fun processM3uParsed(source: PlaylistSourceEntity, sourceId: String, parsed: List<ParsedEntry>, epgUrl: String?) {
         // PROMPT_EPG.md, подзадача 2: url-tvg из шапки; null пишется явно (см. историю в git).
-        val epgUrl = M3uPlaylistParser.parseEpgUrl(body)
         sourceDao.updateEpgUrl(sourceId, epgUrl)
         val ownEpgUrls = (M3uPlaylistParser.parseEpgUrls(epgUrl) + customEpgUrlList()).distinct()
 
@@ -506,7 +551,11 @@ class PlaylistSourceRepository(
             _refreshProgress.value = "Записей: ${parsed.size}. Сохраняю каналы: ${channelEntries.size}, фильмы и сериалы: ${vodEntries.size}"
             if (channelEntries.isNotEmpty()) {
                 // Живой эфир уходит в Channel/ChannelStream, не в playlist_movies.
-                channelMatchingRepository.matchAndStore(sourceId, channelEntries.map { it.entity.toRawChannelCandidate() })
+                channelMatchingRepository.matchAndStore(
+                    sourceId,
+                    channelEntries.map { it.entity.toRawChannelCandidate().copy(language = it.language) },
+                    trustAll = com.platinum.ott.data.playlist.OpenSources.isTrusted(source.url)
+                )
                 channelMatchingRepository.cleanOrphans()
             } else {
                 channelMatchingRepository.clearSourceAndCleanOrphans(sourceId)
@@ -539,7 +588,7 @@ class PlaylistSourceRepository(
         val file = m3uBodyFile(source)
         if (!file.exists()) { refresh(sourceId, forceRefresh = true); return@withContext }
         try {
-            processM3uBody(source, sourceId, file.readText())
+            processM3uFile(source, sourceId, file)
             sourceDao.updateRefreshResult(sourceId, System.currentTimeMillis(), "ok")
         } catch (e: Exception) {
             sourceDao.updateRefreshResult(sourceId, System.currentTimeMillis(), e.message ?: "Ошибка пересчёта")
@@ -626,8 +675,11 @@ class PlaylistSourceRepository(
         report?.add("Загружаю: $shortUrl …")
         return try {
             val now = System.currentTimeMillis()
-            val windowStart = now - TimeUnit.HOURS.toMillis(2)
-            val windowEnd = now + TimeUnit.HOURS.toMillis(48)
+            // Прошлое = глубина архива каналов (до 3 суток), иначе 2 часа; см. EpgWindow.
+            // Окно задано в «правильном» времени, а в файле времена «как у провайдера»: исходное окно сдвигаем обратно.
+            val shift = epgShiftMillis()
+            val windowStart = now - epgProgramRepository.pastWindowMillis() - shift
+            val windowEnd = now + EpgWindow.FUTURE_MS - shift
             // Отдельный клиент: XMLTV — файл на десятки МБ, общий API-таймаут (15/30 с) его обрывал.
             // User-Agent «как у браузера» — часть серверов EPG отдаёт 403 библиотечным клиентам.
             val req = Request.Builder().url(url)
@@ -679,7 +731,7 @@ class PlaylistSourceRepository(
                 } ?: emptyList()
             }
             if (programs.isEmpty()) {
-                report?.add("$shortUrl: " + if (httpCode in 200..299) "файл получен, программ в окне −2ч…+48ч нет" else "HTTP $httpCode")
+                report?.add("$shortUrl: " + if (httpCode in 200..299) "файл получен, программ в нужном окне (прошлое по глубине архива … +48 ч) нет" else "HTTP $httpCode")
                 return false
             }
             val byXmltv = programs.groupBy { it.channelId }
@@ -712,7 +764,7 @@ class PlaylistSourceRepository(
                         EpgProgramEntity(
                             id = "${ch.id}:${p.startTimeMillis}", channelId = ch.id, title = p.title,
                             description = p.description, category = p.category,
-                            startTimeMillis = p.startTimeMillis, endTimeMillis = p.endTimeMillis
+                            startTimeMillis = p.startTimeMillis + shift, endTimeMillis = p.endTimeMillis + shift
                         )
                     }
                 )
@@ -788,6 +840,11 @@ class PlaylistSourceRepository(
     /** Собственные адреса XMLTV пользователя (через пробел/запятую) — для плейлистов без url-tvg и как дополнение. */
     fun getCustomEpgUrls(): String = epgPrefs.getString("custom_epg_urls", "").orEmpty()
     fun setCustomEpgUrls(value: String) { epgPrefs.edit().putString("custom_epg_urls", value.trim()).apply() }
+
+    /** Ручной сдвиг времени программы (часы, −12…+12): частая причина «программа не та» — часовой пояс провайдера. */
+    fun getEpgShiftHours(): Int = epgPrefs.getInt("epg_shift_hours", 0).coerceIn(-12, 12)
+    fun setEpgShiftHours(hours: Int) { epgPrefs.edit().putInt("epg_shift_hours", hours.coerceIn(-12, 12)).apply() }
+    private fun epgShiftMillis(): Long = TimeUnit.HOURS.toMillis(getEpgShiftHours().toLong())
     private fun customEpgUrlList(): List<String> = M3uPlaylistParser.parseEpgUrls(getCustomEpgUrls())
 
     // ---------- Ручное/фоновое обновление программы с видимым ходом (экран «Телепрограмма (EPG)») ----------
@@ -943,7 +1000,7 @@ class PlaylistSourceRepository(
                         async(Dispatchers.IO) {
                             try {
                                 val programs = XtreamEpgClient.getShortEpg(client, host, user, pass, stream.externalStreamId!!)
-                                epgProgramRepository.upsertFromXtream(stream.channelId, programs)
+                                epgProgramRepository.upsertFromXtream(stream.channelId, programs, epgShiftMillis())
                             } catch (_: Exception) {
                                 // Один недоступный канал не должен останавливать fallback для остальных.
                             }

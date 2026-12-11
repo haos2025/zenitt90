@@ -63,6 +63,35 @@ class SourcesViewModel @Inject constructor(
 
     private var filter = SourceFilter.ALL
 
+    // Подключение открытых русскоязычных источников: ход работы и итог — для карточки на экране источников.
+    private val _openStatus = MutableStateFlow<String?>(null)
+    val openStatus: StateFlow<String?> = _openStatus.asStateFlow()
+    private val _openBusy = MutableStateFlow(false)
+    val openBusy: StateFlow<Boolean> = _openBusy.asStateFlow()
+
+    fun addOpenRussianSources() {
+        if (_openBusy.value) return
+        viewModelScope.launch {
+            _openBusy.value = true
+            _openStatus.value = "Подключаю источники…"
+            try {
+                val r = repository.addOpenRussianSources { _openStatus.value = it }
+                _openStatus.value = when {
+                    r.added == 0 -> "Открытые источники уже подключены (${r.alreadyPresent}). Обновить их можно на карточках ниже."
+                    r.failed == 0 -> "Подключено источников: ${r.added}, каналов: ${r.channels}. Автоскрытие эти каналы не трогает."
+                    else -> "Подключено: ${r.added}, загрузилось: ${r.loaded}, каналов: ${r.channels}. Не загрузилось: ${r.failed} — проверьте интернет и нажмите «Обновить» на карточке источника."
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _openStatus.value = "Не удалось подключить: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                _openBusy.value = false
+                load()
+            }
+        }
+    }
+
     fun setFilter(newFilter: SourceFilter) {
         if (newFilter == filter) return
         filter = newFilter

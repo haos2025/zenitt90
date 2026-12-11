@@ -33,6 +33,7 @@ import com.platinum.ott.data.local.entity.EpgProgramEntity
 import com.platinum.ott.data.repository.ChannelCategoryFilter
 import com.platinum.ott.data.repository.ChannelUiItem
 import com.platinum.ott.domain.model.Movie
+import com.platinum.ott.presentation.components.zenithFocusBorder
 import com.platinum.ott.presentation.screens.epg.formatHm
 import com.platinum.ott.ui.theme.*
 import kotlinx.coroutines.delay
@@ -48,7 +49,7 @@ import java.util.Locale
  */
 
 /** Какое модальное окно открыто поверх плеера. */
-enum class PlayerModal { NONE, EPISODES, CHANNELS, PROGRAM }
+enum class PlayerModal { NONE, EPISODES, CHANNELS, PROGRAM, QUICK }
 
 /** Тип воспроизводимого — от него зависит, какие кнопки показывает оверлей. */
 enum class PlayerKind { MOVIE, SERIES, LIVE, CATCHUP }
@@ -103,6 +104,7 @@ private fun ModalRow(
             containerColor = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent,
             focusedContainerColor = ZenithFocusContainerActive
         ),
+        border = zenithFocusBorder(ZenithShapeMedium),
         // Строки впритык к краю скруглённой карточки — «pop» при фокусе вылезал бы за рамку.
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)
     ) {
@@ -509,5 +511,52 @@ fun ProgramModal(
                 }
             }
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Быстрое меню (долгое OK в фильмах по умолчанию; назначается на любую кнопку)
+// ---------------------------------------------------------------------------
+
+/** Строка быстрого меню: [hint] — пояснение справа (например, «включены» / «2 дорожки»). */
+data class QuickMenuItem(val label: String, val hint: String? = null, val onClick: () -> Unit)
+
+/**
+ * Небольшое окно с самыми частыми действиями: избранное, аудио, субтитры, качество. Фокус при открытии — на первой
+ * строке. «Назад» закрывает окно (его ловит PlayerScreen). Нажатие, открывшее окно (долгое OK), PlayerScreen
+ * «проглатывает» до отпускания, поэтому строка не сработает сама.
+ */
+@Composable
+fun QuickMenuModal(title: String, items: List<QuickMenuItem>) {
+    val first = remember { FocusRequester() }
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
+        Column(
+            modifier = Modifier
+                .width(460.dp)
+                .clip(ZenithShapeLarge)
+                .background(ZenithSurface.copy(alpha = 0.97f))
+                .border(1.dp, ZenithOnSurface.copy(alpha = 0.08f), ZenithShapeLarge)
+                .padding(ZenithDimens.paddingL)
+        ) {
+            Text(title, style = MaterialTheme.typography.titleLarge, color = ZenithOnSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(ZenithDimens.paddingM))
+            items.forEachIndexed { i, item ->
+                ModalRow(
+                    selected = false,
+                    modifier = if (i == 0) Modifier.focusRequester(first) else Modifier,
+                    onClick = item.onClick
+                ) {
+                    Text(item.label, color = ZenithOnSurface, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (item.hint != null) {
+                        Text(item.hint, color = ZenithOnSurface.copy(alpha = 0.6f), style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+    LaunchedEffect(items.size) {
+        // Окно создаёт содержимое не мгновенно: пара кадров, затем фокус на первую строку.
+        repeat(2) { withFrameNanos { } }
+        first.safeRequestFocus()
     }
 }

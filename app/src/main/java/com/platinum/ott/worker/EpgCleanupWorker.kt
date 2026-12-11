@@ -38,6 +38,7 @@ class EpgCleanupWorker @AssistedInject constructor(
         epgProgramRepository.cleanupOutsideWindow()
         Result.success()
     } catch (e: Exception) {
+        com.platinum.ott.core.AppLog.e("Фон", "Очистка EPG: сбой, повтор позже", e)
         Result.retry()
     }
 

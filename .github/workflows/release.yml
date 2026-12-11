@@ -12,18 +12,22 @@ jobs:
         with:
           cmdline-tools-version: 11076708
           accept-android-sdk-licenses: true
+      # Тот же Gradle, что в обычной сборке (gradlew из репозитория), а не отдельно закреплённая 8.7:
+      # иначе релиз собирался другой версией, чем проверялось в build.yml.
       - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: '8.7', cache-read-only: false }
+        with: { cache-read-only: false }
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
       - name: Decode Keystore
         run: echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 --decode > /tmp/zenith_release.jks
       - name: Build Release AAB
         env:
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
-        run: gradle bundleRelease --stacktrace -Pandroid.injected.signing.store.file=/tmp/zenith_release.jks -Pandroid.injected.signing.store.password=${{ secrets.STORE_PASSWORD }} -Pandroid.injected.signing.key.alias=${{ secrets.KEY_ALIAS }} -Pandroid.injected.signing.key.password=${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew bundleRelease --stacktrace -Pandroid.injected.signing.store.file=/tmp/zenith_release.jks -Pandroid.injected.signing.store.password=${{ secrets.STORE_PASSWORD }} -Pandroid.injected.signing.key.alias=${{ secrets.KEY_ALIAS }} -Pandroid.injected.signing.key.password=${{ secrets.KEY_PASSWORD }}
       - name: Build Release APK
         env:
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
-        run: gradle assembleRelease --stacktrace -Pandroid.injected.signing.store.file=/tmp/zenith_release.jks -Pandroid.injected.signing.store.password=${{ secrets.STORE_PASSWORD }} -Pandroid.injected.signing.key.alias=${{ secrets.KEY_ALIAS }} -Pandroid.injected.signing.key.password=${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew assembleRelease --stacktrace -Pandroid.injected.signing.store.file=/tmp/zenith_release.jks -Pandroid.injected.signing.store.password=${{ secrets.STORE_PASSWORD }} -Pandroid.injected.signing.key.alias=${{ secrets.KEY_ALIAS }} -Pandroid.injected.signing.key.password=${{ secrets.KEY_PASSWORD }}
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:

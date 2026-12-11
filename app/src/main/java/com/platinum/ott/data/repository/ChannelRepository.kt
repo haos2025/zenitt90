@@ -62,7 +62,7 @@ data class ChannelUiItem(
     val channelNumber: Int,
     // Метки качества вариантов канала («HD», «FHD», «4K»…), лучшие по умолчанию — первыми; для значка в списке.
     val qualities: List<String> = emptyList(),
-    /** Категория 18+ под родительским PIN-ом и ещё не разблокирована: такие каналы не показываются и в «Особых». */
+    /** Канал закрыт блокировкой (взрослая категория или «Особые», блокировка включена): нигде не показывается. */
     val parentalLocked: Boolean = false
 ) {
     val isVisible: Boolean get() = !isHidden && !categoryHidden
@@ -73,17 +73,45 @@ class ChannelRepository(
     private val channelStreamDao: ChannelStreamDao,
     private val hiddenStore: HiddenChannelsStore,
     // Ручные правки (категория, номер, порядок категорий) — не затираются обновлением источника.
-    private val userEdits: ChannelUserEditsStore? = null
+    private val userEdits: ChannelUserEditsStore? = null,
+    // Нужен только для кэша списка каналов (см. subscribedRaw): при любом изменении таблицы каналов кэш сбрасывается.
+    invalidationTracker: androidx.room.InvalidationTracker? = null
 ) {
     /** Автоскрытие нерусских каналов и «Особые»; задаётся в SessionGraph. */
     @Volatile var policy: ChannelPolicy? = null
 
+    // Кэш «сырого» списка каналов из базы: переключение каналов (вверх/вниз, по номеру) раньше на КАЖДОЕ нажатие
+    // читало всю таблицу — для 11 000 каналов это сотни миллисекунд на слабой приставке. Видимость (скрытые, нерусские,
+    // блокировка) по-прежнему считается заново при каждом обращении, кэшируется только чтение таблицы.
+    private val cacheVersion = java.util.concurrent.atomic.AtomicLong(0)
+    @Volatile private var rawCache: List<com.platinum.ott.data.local.entity.ChannelEntity>? = null
+    private val cacheEnabled = invalidationTracker != null
+
+    init {
+        invalidationTracker?.addObserver(object : androidx.room.InvalidationTracker.Observer("channels") {
+            override fun onInvalidated(tables: Set<String>) {
+                cacheVersion.incrementAndGet()
+                rawCache = null
+            }
+        })
+    }
+
+    private suspend fun subscribedRaw(): List<com.platinum.ott.data.local.entity.ChannelEntity> {
+        if (!cacheEnabled) return channelDao.getSubscribed()
+        rawCache?.let { return it }
+        val version = cacheVersion.get()
+        val fresh = channelDao.getSubscribed()
+        // Если таблица изменилась, пока читали, кэш не сохраняем — следующий вызов прочитает заново.
+        if (cacheVersion.get() == version) rawCache = fresh
+        return fresh
+    }
+
     // Все каналы, которые не скрыты (ни сами, ни категорией). Подписок на каналы нет, поэтому в базе
     // isSubscribed у всех = 1 — «видимость» целиком определяется HiddenChannelsStore.
-    private suspend fun visibleEntities() = channelDao.getSubscribed().filter { hiddenStore.isVisible(it.id, it.category) && policy?.isAutoHidden(it.id, it.canonicalName, it.category) != true }
+    private suspend fun visibleEntities() = subscribedRaw().filter { hiddenStore.isVisible(it.id, it.category) && policy?.isAutoHidden(it.id, it.canonicalName, it.category) != true }
 
     suspend fun getAll(): List<ChannelUiItem> = withContext(Dispatchers.IO) {
-        toUiItems(channelDao.getAll().filterNot { hiddenStore.isParentalLocked(it.category) })
+        toUiItems(channelDao.getAll().filterNot { hiddenStore.isParentalLockedChannel(it.id, it.category) })
     }
 
     // PROMPT_EPG.md, подзадача 4 (сетка программ) — только подписанные,
@@ -126,7 +154,7 @@ class ChannelRepository(
                 channelNumber = channel.sortOrder,
                 qualities = streams.map { ChannelNameParts.parse(it.rawTitle.orEmpty()) }
                     .sortedBy { it.qualityRank }.mapNotNull { it.qualityLabel }.distinct(),
-                parentalLocked = hiddenStore.isParentalLocked(channel.category)
+                parentalLocked = hiddenStore.isParentalLockedChannel(channel.id, channel.category)
             )
         }
     }
@@ -154,18 +182,46 @@ class ChannelRepository(
         forward: Boolean,
         filter: (ChannelUiItem) -> Boolean = { true }
     ): ChannelUiItem? = withContext(Dispatchers.IO) {
-        val all = toUiItems(visibleEntities()).sortedBy { it.channelNumber }
-        ChannelCategoryFilter.adjacent(all, currentChannelId, forward, filter)
+        // БЫСТРЫЙ ПУТЬ: раньше на КАЖДОЕ переключение строился полный ChannelUiItem для ВСЕХ каналов
+        // (запросы потоков пачками + разбор названий всех потоков) — на слабой приставке это сотни
+        // миллисекунд. Теперь соседа ищем по «лёгкому» списку (без потоков), а полный элемент
+        // строим только для найденного канала.
+        val entities = visibleEntities()
+        val light = entities.map { toLightItem(it) }.sortedBy { it.channelNumber }
+        val found = ChannelCategoryFilter.adjacent(light, currentChannelId, forward, filter) ?: return@withContext null
+        entities.firstOrNull { it.id == found.id }?.let { toUiItems(listOf(it)).firstOrNull() } ?: found
     }
 
+    /** Лёгкий список подписанных каналов (без запросов потоков): для расчёта соседа/позиции при переключении. */
+    suspend fun getSubscribedLight(): List<ChannelUiItem> = withContext(Dispatchers.IO) {
+        visibleEntities().map { toLightItem(it) }
+    }
+
+    private fun toLightItem(channel: com.platinum.ott.data.local.entity.ChannelEntity) = ChannelUiItem(
+        id = channel.id,
+        canonicalName = channel.canonicalName,
+        logo = cleanChannelLogo(channel.logo),
+        category = channel.category,
+        regionHint = channel.regionHint,
+        isHidden = false,
+        categoryHidden = false,
+        isMergeCandidate = channel.tvgId == null,
+        streamCount = 0,
+        healthStatus = "unknown",
+        catchupDaysAvailable = 0,
+        channelNumber = channel.sortOrder,
+        qualities = emptyList(),
+        parentalLocked = false
+    )
+
     suspend fun getById(channelId: String): ChannelUiItem? = withContext(Dispatchers.IO) {
-        channelDao.getById(channelId)?.takeUnless { hiddenStore.isParentalLocked(it.category) }
+        channelDao.getById(channelId)?.takeUnless { hiddenStore.isParentalLockedChannel(it.id, it.category) }
             ?.let { toUiItems(listOf(it)).firstOrNull() }
     }
 
-    /** Закрыт ли канал PIN-ом 18+ (для плеера: заблокированный канал не воспроизводится). */
+    /** Закрыт ли канал блокировкой 18+/«Особых» (для плеера: заблокированный канал не воспроизводится). */
     suspend fun isParentalLocked(channelId: String): Boolean = withContext(Dispatchers.IO) {
-        channelDao.getById(channelId)?.let { hiddenStore.isParentalLocked(it.category) } == true
+        channelDao.getById(channelId)?.let { hiddenStore.isParentalLockedChannel(it.id, it.category) } == true
     }
 
     suspend fun getSubscribedCount(): Int = withContext(Dispatchers.IO) { visibleEntities().size }

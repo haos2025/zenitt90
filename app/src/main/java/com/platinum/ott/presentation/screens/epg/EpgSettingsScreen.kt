@@ -1,6 +1,7 @@
 package com.platinum.ott.presentation.screens.epg
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,7 +53,7 @@ fun EpgSettingsScreen(viewModel: EpgSettingsViewModel = hiltViewModel()) {
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Column(
             verticalArrangement = Arrangement.spacedBy(ZenithDimens.paddingM),
-            modifier = Modifier.align(Alignment.TopCenter).width(760.dp).padding(vertical = ZenithDimens.paddingXL)
+            modifier = Modifier.align(Alignment.TopCenter).width(760.dp).verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(vertical = ZenithDimens.paddingXL)
         ) {
             Text("Телепрограмма (EPG)", style = MaterialTheme.typography.displaySmall, color = ZenithOnSurface)
 
@@ -70,10 +71,18 @@ fun EpgSettingsScreen(viewModel: EpgSettingsViewModel = hiltViewModel()) {
                 if (status.running) CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
             }
 
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ZenithDimens.paddingM)) {
+                Button(scale = ButtonDefaults.scale(focusedScale = 1f), onClick = { viewModel.changeShift(-1) }) { Text("−1 ч") }
+                Text("Сдвиг программы: ${shiftLabel(viewModel.shiftHours)}", color = ZenithOnSurface)
+                Button(scale = ButtonDefaults.scale(focusedScale = 1f), onClick = { viewModel.changeShift(+1) }) { Text("+1 ч") }
+            }
+            Text(HINT_SHIFT, style = MaterialTheme.typography.bodySmall, color = ZenithOnSurface.copy(alpha = 0.6f))
+
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(scale = ButtonDefaults.scale(focusedScale = 1f), onClick = { viewModel.toggleAutoHide() }) { Text("Скрывать нерусские: ${onOff(viewModel.autoHideForeign)}") }
                 Button(scale = ButtonDefaults.scale(focusedScale = 1f), onClick = { viewModel.toggleKeepNeighbors() }) { Text("Оставлять КЗ/БР/КГ: ${onOff(viewModel.keepNeighbors)}") }
                 Button(scale = ButtonDefaults.scale(focusedScale = 1f), onClick = { viewModel.toggleSkipEpg() }) { Text("Без EPG лишним: ${onOff(viewModel.skipEpgExtras)}") }
+                Button(scale = ButtonDefaults.scale(focusedScale = 1f), onClick = { viewModel.toggleHideForeignMusic() }) { Text("Скрывать зарубежную музыку: ${onOff(viewModel.hideForeignMusic)}") }
             }
             Text(HINT_POLICY, style = MaterialTheme.typography.bodySmall, color = ZenithOnSurface.copy(alpha = 0.6f))
 

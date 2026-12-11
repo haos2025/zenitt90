@@ -37,6 +37,7 @@ class ChannelHealthCheckWorker @AssistedInject constructor(
         checker.checkSubscribedChannels()
         Result.success()
     } catch (e: Exception) {
+        com.platinum.ott.core.AppLog.e("Фон", "Проверка каналов: сбой, повтор позже", e)
         Result.retry()
     }
 

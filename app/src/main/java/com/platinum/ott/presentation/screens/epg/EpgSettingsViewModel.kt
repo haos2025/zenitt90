@@ -32,19 +32,32 @@ class EpgSettingsViewModel @Inject constructor(
     var autoHideForeign by mutableStateOf(policy.autoHideForeign); private set
     var keepNeighbors by mutableStateOf(policy.keepNeighbors); private set
     var skipEpgExtras by mutableStateOf(policy.skipEpgExtras); private set
+    var hideForeignMusic by mutableStateOf(policy.hideForeignMusic); private set
     fun toggleAutoHide() { autoHideForeign = !autoHideForeign; policy.autoHideForeign = autoHideForeign }
     fun toggleKeepNeighbors() { keepNeighbors = !keepNeighbors; policy.keepNeighbors = keepNeighbors }
     fun toggleSkipEpg() { skipEpgExtras = !skipEpgExtras; policy.skipEpgExtras = skipEpgExtras }
+    fun toggleHideForeignMusic() { hideForeignMusic = !hideForeignMusic; policy.hideForeignMusic = hideForeignMusic }
+
+    // Сдвиг времени программы, часы (−12…+12). Применяется при следующем обновлении программы.
+    var shiftHours by mutableStateOf(sessionGraph.playlistSourceRepository.getEpgShiftHours()); private set
+    fun changeShift(delta: Int) {
+        shiftHours = (shiftHours + delta).coerceIn(-12, 12)
+        sessionGraph.playlistSourceRepository.setEpgShiftHours(shiftHours)
+    }
 
     /** Свои адреса XMLTV (через пробел или запятую). */
     fun getCustomUrls(): String = sessionGraph.playlistSourceRepository.getCustomEpgUrls()
     fun setCustomUrls(value: String) = sessionGraph.playlistSourceRepository.setCustomEpgUrls(value)
 }
 
+internal fun shiftLabel(h: Int) = if (h == 0) "нет" else if (h > 0) "+$h ч" else "$h ч"
+internal const val HINT_SHIFT = "Если передачи идут не в то время (часовой пояс провайдера) — сдвиньте программу. Применяется при следующем нажатии «Обновить сейчас»."
+
 internal fun onOff(v: Boolean) = if (v) "вкл" else "выкл"
 internal const val HINT_POLICY =
     "Нерусские каналы скрываются автоматически; музыка, 18+, мода, блогеры и «камин/аквариум» остаются, каналы с русским названием или пометкой RU/Multi тоже. " +
-        "Скрытые и «безпрограммные» каналы (18+, мода, блогеры, «Особые», камин/аквариум, радио, 24/7, тестовые) не получают телепрограмму. Любой канал или категорию можно показать вручную."
+        "Скрытые и «безпрограммные» каналы (18+, мода, блогеры, «Особые», камин/аквариум, радио, 24/7, тестовые) не получают телепрограмму. Любой канал или категорию можно показать вручную. " +
+        "Каналы мировых списков определяются по стране в tvg-id (например, «….us@SD»). Если музыкальных каналов других стран слишком много — включите «Скрывать зарубежную музыку»."
 
 /** Ввод своих адресов программы (XMLTV): для плейлистов, где в шапке нет url-tvg. */
 @androidx.compose.runtime.Composable

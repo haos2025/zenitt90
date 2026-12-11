@@ -46,21 +46,25 @@ class HiddenChannelsStore(context: Context) {
     fun categoryKey(category: String?): String = (category?.trim()?.ifBlank { null } ?: NO_CATEGORY).lowercase()
 
     fun isChannelHidden(channelId: String): Boolean = synchronized(lock) { channels[channelId]?.hidden == true }
-    /** PIN на 18+ (см. [ParentalControl]): заблокированная категория считается скрытой везде. */
+    /** Блокировка 18+ и «Особых» (см. [ParentalControl]): заблокированная категория/канал считаются скрытыми везде. */
     @Volatile var parental: ParentalControl? = null
 
     fun isParentalLocked(category: String?): Boolean = parental?.isLockedAdult(category) == true
 
+    /** Закрыт ли канал блокировкой: взрослая категория или список «Особые». */
+    fun isParentalLockedChannel(channelId: String, category: String?): Boolean = parental?.isLockedChannel(channelId, category) == true
+
     fun isCategoryHidden(category: String?): Boolean {
-        // При заданном PIN видимость взрослой категории определяет только замок (после ввода PIN она видна),
+        // Видимость взрослой категории определяет только блокировка (выключили — категория видна),
         // а прежняя пометка «скрыта» (автоскрытие при импорте) не мешает.
         val p = parental
-        if (p != null && p.hasPin() && ChannelCategorizer.isAdultCategory(category)) return !p.isUnlocked()
+        if (p != null && ChannelCategorizer.isAdultCategory(category)) return p.locked
         return synchronized(lock) { categories[categoryKey(category)]?.hidden == true }
     }
 
     /** Виден ли канал: сам не скрыт и категория не скрыта. */
-    fun isVisible(channelId: String, category: String?): Boolean = !isChannelHidden(channelId) && !isCategoryHidden(category)
+    fun isVisible(channelId: String, category: String?): Boolean =
+        !isChannelHidden(channelId) && !isCategoryHidden(category) && !isParentalLockedChannel(channelId, category)
 
     fun setChannelHidden(channelId: String, hidden: Boolean) = synchronized(lock) {
         channels[channelId] = Entry(channelId, hidden, System.currentTimeMillis())
@@ -68,7 +72,7 @@ class HiddenChannelsStore(context: Context) {
     }
 
     fun setCategoryHidden(category: String?, hidden: Boolean) = synchronized(lock) {
-        // Пока доступ к 18+ закрыт PIN-ом, показать взрослую категорию нельзя.
+        // Пока включена блокировка 18+, показать взрослую категорию нельзя.
         if (!hidden && isParentalLocked(category)) return@synchronized
         val display = category?.trim()?.ifBlank { null } ?: NO_CATEGORY
         categories[categoryKey(category)] = Entry(display, hidden, System.currentTimeMillis())

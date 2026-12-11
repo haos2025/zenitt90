@@ -42,16 +42,16 @@ class EpgProgramRepository(
     // коде: составной id ("channelId:startTimeMillis") — деталь схемы
     // EpgProgramEntity, вызывающему коду (PlaylistSourceRepository) знать
     // о ней незачем.
-    suspend fun upsertFromXtream(channelId: String, programs: List<XtreamEpgProgram>) {
+    suspend fun upsertFromXtream(channelId: String, programs: List<XtreamEpgProgram>, shiftMillis: Long = 0L) {
         if (programs.isEmpty()) return
         val entities = programs.map { p ->
             EpgProgramEntity(
-                id = "$channelId:${p.startTimeMillis}",
+                id = "$channelId:${p.startTimeMillis + shiftMillis}",
                 channelId = channelId,
                 title = p.title,
                 description = p.description,
-                startTimeMillis = p.startTimeMillis,
-                endTimeMillis = p.endTimeMillis
+                startTimeMillis = p.startTimeMillis + shiftMillis,
+                endTimeMillis = p.endTimeMillis + shiftMillis
             )
         }
         withContext(Dispatchers.IO) { epgProgramDao.upsertAll(entities) }
@@ -62,7 +62,10 @@ class EpgProgramRepository(
     // (getForChannelInRange) и так не покажет то, что вне окна, лишняя
     // чистка на каждый запрос была бы избыточной работой с БД.
     suspend fun cleanupOutsideWindow() = withContext(Dispatchers.IO) {
-        val cutoff = System.currentTimeMillis() - TimeUnit.HOURS.toMillis(2)
+        val cutoff = System.currentTimeMillis() - EpgWindow.pastMillis(epgProgramDao.maxCatchupDays())
         epgProgramDao.deleteOlderThan(cutoff)
     }
+
+    /** Сколько прошлого хранить сейчас (мс): глубина архива каналов, но не больше потолка EpgWindow. */
+    suspend fun pastWindowMillis(): Long = withContext(Dispatchers.IO) { EpgWindow.pastMillis(epgProgramDao.maxCatchupDays()) }
 }

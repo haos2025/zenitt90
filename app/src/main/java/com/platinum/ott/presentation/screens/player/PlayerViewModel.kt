@@ -5,6 +5,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.C
+import com.platinum.ott.core.AppLog
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -37,12 +38,14 @@ import com.platinum.ott.domain.model.SubtitleFormat
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.platinum.ott.core.proxy.withGeoFallback
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -206,7 +209,10 @@ class PlayerViewModel @Inject constructor(
     // с дефолтным User-Agent'ом ExoPlayer'а. Многие IPTV-панели (M3U/Xtream —
     // ровно то, о чём сообщили как о "http 404, ни каких кнопок") отклоняют
     // запросы без узнаваемого UA — теперь явно разрешено.
-    private val defaultHeaders = mapOf("User-Agent" to "ZenithOTT/1.0 (Linux;Android) ExoPlayerLib/media3")
+    // User-Agent выбирается в «Настройки → Воспроизведение» (Zenith / как VLC / как браузер): часть IPTV-панелей
+    // отсекает незнакомый UA. Читается на каждый запуск потока, поэтому смена вступает в силу сразу.
+    private val defaultHeaders: Map<String, String>
+        get() = mapOf("User-Agent" to com.platinum.ott.core.PlaybackPrefs.userAgent)
 
     // РАУНД РАЗБОРА "веб-архив не воспроизводится" (ROADMAP.md, баг
     // ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT, подтверждено на реальном
@@ -233,11 +239,17 @@ class PlayerViewModel @Inject constructor(
     // таймаутом. Отдельным клиентом, не переиспользующим NetworkPreferences —
     // та настройка про обычные API-запросы к бэкенду (секунды), у потокового
     // видео принципиально другая природа (потенциально часы).
+    // Российские прокси для каналов, закрытых по гео (настройка «Воспроизведение»; по умолчанию выключено).
+    // Перехватчик стоит ТОЛЬКО на этом клиенте: API, TMDB и синхронизация через прокси не ходят.
+    private val proxyPool = com.platinum.ott.core.proxy.ProxyPool.get(application)
+
     private val mediaHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
-        .build()
+        .withGeoFallback(proxyPool)
+
+    init { proxyPool.ensureFresh() }
 
     // Свежая фабрика НА КАЖДЫЙ вызов playVariant() (см. ниже) — ничего не
     // мутируется после создания, поэтому гонка заголовков (пункт 1 в
@@ -270,7 +282,23 @@ class PlayerViewModel @Inject constructor(
         // на голом MediaItem. Фабрика на Builder имела бы смысл, только если
         // где-то в коде остался setMediaItem()/addMediaItem() — таких мест
         // не осталось.
-        ExoPlayer.Builder(application, renderersFactory).build()
+        // БУФЕР ДЛЯ БЫСТРОГО ПЕРЕКЛЮЧЕНИЯ: по умолчанию Media3 начинает показ, только накопив 2,5 с, и держит до
+        // 50 с впрок (много памяти на слабой приставке). Для эфира старт после 1 с заметно ускоряет смену канала;
+        // после остановки на подгрузку ждём 3 с, чтобы картинка не «дёргалась». Максимум 40 с — для фильмов хватает.
+        val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
+            .setBufferDurationsMs(15_000, 40_000, 1_000, 3_000)
+            .build()
+        // Аудиофокус: звонок/голосовой помощник/другое приложение ставят воспроизведение на паузу или приглушают его,
+        // а при отключении HDMI/наушников звук не продолжает греметь из динамиков (handleAudioBecomingNoisy).
+        val audioAttributes = androidx.media3.common.AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
+        ExoPlayer.Builder(application, renderersFactory)
+            .setLoadControl(loadControl)
+            .setAudioAttributes(audioAttributes, true)
+            .setHandleAudioBecomingNoisy(true)
+            .build()
     }
 
     // Сессия мультимедиа: по ней Android TV понимает, что идёт воспроизведение, и не включает заставку
@@ -350,10 +378,16 @@ class PlayerViewModel @Inject constructor(
     // не должны накапливаться и переноситься на следующий открытый фильм.
     private var archiveMirrorAttempts = 0
     private var genericRetryAttempts = 0
+    private var behindLiveAttempts = 0
     private val triedArchiveHosts = mutableSetOf<String>()
     private companion object {
         const val MAX_ARCHIVE_MIRROR_ATTEMPTS = 2
         const val MAX_GENERIC_RETRY_ATTEMPTS = 1
+        // Прямой эфир: сбои чаще короткие (перезапуск ленты у провайдера, 502/503) — 2–3 повтора с растущей паузой
+        // до того, как сдаться или перейти к следующему варианту потока.
+        const val MAX_LIVE_RETRY_ATTEMPTS = 3
+        const val MAX_LIVE_RETRY_WITH_FALLBACK = 2
+        const val MAX_BEHIND_LIVE_ATTEMPTS = 3
         const val GENERIC_RETRY_DELAY_MS = 1500L
         // РЕДИЗАЙН (заппинг) — сколько показывать мини-EPG баннер после
         // переключения канала, если не пришло новое переключение раньше.
@@ -418,6 +452,8 @@ class PlayerViewModel @Inject constructor(
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 _isPlaying.value = isPlaying
+                // Поток снова играет — счётчики повторов начинаются заново (иначе три сбоя за вечер исчерпали бы их навсегда).
+                if (isPlaying) { genericRetryAttempts = 0; behindLiveAttempts = 0 }
                 // Сохраняем сразу на паузу/остановку — это ловит выход
                 // пользователя из плеера куда надёжнее, чем только
                 // периодический автосейв (viewModelScope уже отменён к
@@ -437,6 +473,17 @@ class PlayerViewModel @Inject constructor(
                 val currentIndex = current?.variants?.indexOf(current.currentVariant) ?: -1
                 val nextVariant = current?.variants?.getOrNull(currentIndex + 1)
                 val triedUrl = current?.currentVariant?.url
+                val isLive = currentMovieId.startsWith("ch_") && current?.isCatchup != true
+                val httpStatus = generateSequence(error as Throwable) { it.cause }
+                    .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
+                    .firstOrNull()?.responseCode
+                AppLog.e(
+                    "Плеер",
+                    "${error.errorCodeName}${httpStatus?.let { " (HTTP $it)" } ?: ""} | ${currentTitle.ifBlank { currentMovieId }}" +
+                        " | ${triedUrl?.let { AppLog.maskUrl(it) } ?: "ссылка не определена"}" +
+                        (if (isLive) " | эфир, повтор ${genericRetryAttempts}/${maxLiveRetries(nextVariant != null)}" else ""),
+                    error.cause
+                )
                 // ERROR_CODE_IO_* целиком (не только один конкретный код) —
                 // таймаут/обрыв соединения/DNS/неспецифичная IO-ошибка все
                 // одинаково стоит хотя бы попробовать пережить повтором,
@@ -444,16 +491,35 @@ class PlayerViewModel @Inject constructor(
                 // HTTP-коды (403/404 — ERROR_CODE_IO_BAD_HTTP_STATUS) сюда
                 // НЕ входят: тот случай — не "сеть моргнула", а "сервер
                 // прямо ответил, что тут ничего нет", повтор того же URL
-                // ничего не изменит.
-                val isTransientNetworkError = error.errorCodeName.startsWith("ERROR_CODE_IO_") &&
-                    error.errorCodeName != "ERROR_CODE_IO_BAD_HTTP_STATUS"
+                // ничего не изменит. Исключение — прямой эфир: 5xx/408/429 там
+                // чаще всего секундный сбой раздатчика, повтор помогает.
+                val serverGlitch = httpStatus != null && (httpStatus >= 500 || httpStatus == 408 || httpStatus == 429)
+                val isTransientNetworkError = (error.errorCodeName.startsWith("ERROR_CODE_IO_") &&
+                    error.errorCodeName != "ERROR_CODE_IO_BAD_HTTP_STATUS") || (isLive && serverGlitch)
+                val retryLimit = if (isLive) maxLiveRetries(nextVariant != null) else MAX_GENERIC_RETRY_ATTEMPTS
 
                 when {
+                    // HLS-эфир: после долгой паузы/лага окно ушло вперёд — штатное лечение: перейти к «живому» краю и
+                    // подготовиться заново. Без этого пользователь получал экран ошибки.
+                    error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW &&
+                        behindLiveAttempts < MAX_BEHIND_LIVE_ATTEMPTS -> {
+                        behindLiveAttempts++
+                        exoPlayer.seekToDefaultPosition()
+                        exoPlayer.prepare()
+                        exoPlayer.play()
+                    }
+                    // Эфир: сначала повторяем тот же поток (растущая пауза), и только потом уходим на другой вариант.
+                    isLive && current != null && triedUrl != null && isTransientNetworkError && genericRetryAttempts < retryLimit -> {
+                        retryOrShowError(error, current, 0L)
+                    }
                     current != null && nextVariant != null -> {
                         // Текущий источник не проигрался — пробуем следующий по
                         // списку автоматически (гибридная гонка backend/плагины
                         // уже может дать несколько вариантов на один фильм),
                         // прежде чем сдаваться и показывать ошибку целиком.
+                        genericRetryAttempts = 0
+                        behindLiveAttempts = 0
+                        AppLog.w("Плеер", "Переключаюсь на следующий вариант потока (${currentIndex + 2} из ${current.variants.size})")
                         playVariant(nextVariant, 0L)
                         _uiState.value = current.copy(currentVariant = nextVariant)
                     }
@@ -610,11 +676,19 @@ class PlayerViewModel @Inject constructor(
     // Один раз, не больше (MAX_GENERIC_RETRY_ATTEMPTS) — иначе при реально
     // недоступном источнике пользователь просто ждал бы дольше того же
     // результата, вместо того чтобы сразу увидеть ошибку.
+    private fun maxLiveRetries(hasFallback: Boolean) = if (hasFallback) MAX_LIVE_RETRY_WITH_FALLBACK else MAX_LIVE_RETRY_ATTEMPTS
+
     private fun retryOrShowError(error: PlaybackException, current: PlayerUiState.Ready, resumePosition: Long) {
-        if (genericRetryAttempts < MAX_GENERIC_RETRY_ATTEMPTS) {
+        val isLive = currentMovieId.startsWith("ch_") && !current.isCatchup
+        val hasFallback = current.variants.indexOf(current.currentVariant).let { current.variants.getOrNull(it + 1) != null }
+        val limit = if (isLive) maxLiveRetries(hasFallback) else MAX_GENERIC_RETRY_ATTEMPTS
+        if (genericRetryAttempts < limit) {
             genericRetryAttempts++
+            // Пауза растёт: 1,5 с → 3 с → 4,5 с (для обычного видео повтор один — 1,5 с).
+            val pause = GENERIC_RETRY_DELAY_MS * genericRetryAttempts
+            AppLog.w("Плеер", "Повтор $genericRetryAttempts из $limit через ${pause} мс")
             viewModelScope.launch {
-                delay(GENERIC_RETRY_DELAY_MS)
+                delay(pause)
                 playVariant(current.currentVariant, resumePosition)
             }
         } else {
@@ -623,13 +697,13 @@ class PlayerViewModel @Inject constructor(
     }
 
     private fun showFinalError(error: PlaybackException, movieId: String, url: String?) {
-        // См. комментарий у describePlaybackError выше — добавляю сюда же
-        // movieId и саму пытавшуюся открыться ссылку, чтобы одним
-        // скриншотом можно было сравнить, что именно резолвится через
-        // разные экраны входа (лента против "Сериалы") для формально
-        // одного и того же контента.
-        val urlInfo = url?.let { " | url: $it" } ?: ""
-        _uiState.value = PlayerUiState.Error("${describePlaybackError(error)} (id: $movieId)$urlInfo")
+        // movieId и ссылка остаются в тексте — по ним видно, что именно не открылось, — но секреты закрыты:
+        // у Xtream в ссылке логин и пароль (/live/логин/пароль/id), у других — токены в query. Раньше полная ссылка
+        // попадала на экран, скриншоты и в чат вместе с логом.
+        val urlInfo = url?.let { " | url: ${AppLog.maskUrl(it)}" } ?: ""
+        val text = AppLog.maskSecrets("${describePlaybackError(error)} (id: $movieId)$urlInfo")
+        AppLog.e("Плеер", "Показана ошибка: $text")
+        _uiState.value = PlayerUiState.Error(text)
     }
 
     fun togglePlayPause() { if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() }
@@ -639,6 +713,14 @@ class PlayerViewModel @Inject constructor(
         exoPlayer.seekTo(if (duration > 0) target.coerceAtMost(duration) else target)
     }
     fun seekBackward() { exoPlayer.seekTo((exoPlayer.currentPosition - 10_000).coerceAtLeast(0)) }
+    /** Перемотка на произвольный шаг (ускоряющаяся перемотка при удержании Влево/Вправо): + вперёд, − назад. */
+    fun seekBy(deltaMs: Long) {
+        val duration = exoPlayer.duration
+        val target = exoPlayer.currentPosition + deltaMs
+        exoPlayer.seekTo(
+            if (duration > 0) target.coerceIn(0L, duration) else target.coerceAtLeast(0L)
+        )
+    }
     // Нужен для перетаскивания слайдера прогресса на телефоне — на TV его
     // не было, там перемотка только шагами по 10с с пульта.
     fun seekTo(positionMs: Long) {
@@ -912,6 +994,11 @@ class PlayerViewModel @Inject constructor(
         prefetchJob?.cancel()
         // Любой переход (ручной, из списка серий, автозапуск) гасит отсчёт автозапуска.
         autoNextJob?.cancel(); autoNextJob = null; _autoNext.value = null
+        // Предыдущий канал — для «вернуться» (клавиша LAST на пульте или «0»): запоминаем, только когда переход
+        // идёт между двумя разными каналами.
+        if (movieId.startsWith("ch_") && currentMovieId.startsWith("ch_") && currentMovieId != movieId) {
+            previousChannelId = currentMovieId
+        }
         currentMovieId = movieId
         historyAutosaveJob?.cancel()
         // Новый фильм — попытки восстановления с предыдущего не должны
@@ -930,6 +1017,9 @@ class PlayerViewModel @Inject constructor(
                 val catchupWindow = if (catchupStartMillis != null && catchupEndMillis != null) {
                     CatchupWindow(catchupStartMillis, catchupEndMillis)
                 } else null
+                // Данные канала грузим ПАРАЛЛЕЛЬНО со ссылками на поток (раньше — друг за другом, три запроса
+                // к базе подряд до старта воспроизведения).
+                val liveDeferred = if (movieId.startsWith("ch_")) async { runCatching { channelRepository.getById(movieId) }.getOrNull() } else null
                 val variants = getPlayableUrl.execute(movieId, catchupWindow)
                 if (variants.isEmpty()) {
                     // Раньше — голое "Нет потоков", без единой зацепки, какой
@@ -979,12 +1069,13 @@ class PlayerViewModel @Inject constructor(
                 // название и логотип берём из своей таблицы каналов. Раньше
                 // запись истории получала пустое название и без логотипа.
                 val movie = if (movieId.startsWith("ch_")) null else getMovie.execute(movieId).getOrNull()
-                // Канал 18+ при заданном PIN и закрытом доступе не воспроизводим (прямая ссылка из истории/избранного).
-                if (movieId.startsWith("ch_") && channelRepository.isParentalLocked(movieId)) {
-                    _uiState.value = PlayerUiState.Error("Канал закрыт PIN-кодом (18+). Откройте доступ в меню каналов.")
+                // Канал 18+/«Особый» при включённой блокировке не воспроизводим (прямая ссылка из истории/избранного).
+                // getById() для заблокированного канала возвращает null — тогда уточняем причину отдельным запросом.
+                val liveChannel = liveDeferred?.await()
+                if (movieId.startsWith("ch_") && liveChannel == null && channelRepository.isParentalLocked(movieId)) {
+                    _uiState.value = PlayerUiState.Error("Канал закрыт блокировкой 18+. Выключите её в меню каналов.")
                     return@launch
                 }
-                val liveChannel = if (movieId.startsWith("ch_")) channelRepository.getById(movieId) else null
                 // Запоминаем канал: список «Каналы» при следующем входе поставит фокус на него.
                 if (liveChannel != null) runCatching {
                     getApplication<Application>().getSharedPreferences("tv_channels", android.content.Context.MODE_PRIVATE)
@@ -1003,7 +1094,7 @@ class PlayerViewModel @Inject constructor(
                 // позиции — воспроизведение всегда начиналось с нуля, несмотря
                 // на то что процент был показан честно. Теперь действительно
                 // продолжает, если фильм не был досмотрен (completed == false).
-                val existingHistory = watchHistory.getByContentId(movieId)
+                val existingHistory = if (movieId.startsWith("ch_")) null else watchHistory.getByContentId(movieId)
                 // Для живого канала позиция из истории бессмысленна — всегда с «сейчас».
                 val resumePositionMs = if (!movieId.startsWith("ch_") && existingHistory != null && !existingHistory.completed) existingHistory.positionMs else 0L
 
@@ -1101,6 +1192,16 @@ class PlayerViewModel @Inject constructor(
      * не показываем (набор произвольных цифр мимо кассы — обычный сценарий
      * опечатки, не что-то, что нужно отдельно объяснять пользователю).
      */
+    private var previousChannelId: String? = null
+
+    /** Быстрый возврат на предыдущий канал (как «LAST» на обычном пульте); повторное нажатие возвращает обратно. */
+    fun returnToPreviousChannel(): Boolean {
+        val id = previousChannelId ?: return false
+        if (!currentMovieId.startsWith("ch_")) return false
+        switchToChannelById(id)
+        return true
+    }
+
     fun zapToChannelNumber(number: Int) {
         if (!currentMovieId.startsWith("ch_")) return
         viewModelScope.launch {
@@ -1141,6 +1242,46 @@ class PlayerViewModel @Inject constructor(
     fun favoriteChannelIds(): Set<String> =
         channelPrefs().getStringSet(ChannelCategoryFilter.KEY_FAVS, emptySet()).orEmpty().toSet()
 
+    private val favoritesUseCase = sessionGraph.favoritesUseCase
+
+    /**
+     * Быстрое меню: можно ли добавить текущее в избранное. Каналы — локальный список «★ Избранные» (тот же, что
+     * звезда в списке каналов); фильмы — общее «Избранное». Серии сериалов сюда не входят: у них своя папка/карточка.
+     */
+    fun canFavoriteCurrent(): Boolean =
+        currentMovieId.isNotBlank() && (currentMovieId.startsWith("ch_") || currentSeriesId == null)
+
+    suspend fun isCurrentFavorite(): Boolean {
+        val id = currentMovieId
+        if (id.isBlank()) return false
+        return if (id.startsWith("ch_")) id in favoriteChannelIds()
+        else runCatching { favoritesUseCase.isFavorite(id) }.getOrDefault(false)
+    }
+
+    /** Переключает избранное у текущего; возвращает короткую надпись для экрана. */
+    suspend fun toggleCurrentFavorite(): String {
+        val id = currentMovieId
+        if (id.isBlank()) return "Нечего добавлять"
+        return if (id.startsWith("ch_")) {
+            val now = favoriteChannelIds()
+            val added = id !in now
+            channelPrefs().edit().putStringSet(ChannelCategoryFilter.KEY_FAVS, if (added) now + id else now - id).apply()
+            if (added) "Канал добавлен в избранное" else "Канал убран из избранного"
+        } else runCatching {
+            if (favoritesUseCase.isFavorite(id)) {
+                favoritesUseCase.remove(id)
+                "Убрано из избранного"
+            } else {
+                favoritesUseCase.add(
+                    com.platinum.ott.data.local.entity.FavoriteEntity(
+                        contentId = id, contentType = "MOVIE", title = currentTitle, poster = currentPoster?.takeIf { it.isNotBlank() }
+                    )
+                )
+                "Добавлено в избранное"
+            }
+        }.getOrElse { "Не удалось изменить избранное" }
+    }
+
     /** Порядок категорий, заданный пользователем вручную (для чипов в шторке). */
     fun channelCategoryOrder(): List<String> = channelRepository.categoryOrder()
 
@@ -1154,8 +1295,11 @@ class PlayerViewModel @Inject constructor(
     /** Личный список «Особые» — читаем каждый раз: его правят на экране «Каналы». */
     fun specialChannelIds(): Set<String> = specialStore.ids()
 
+    // «Недавние» из окна «Каналы» — не категория для переключения CH+/CH−: считаем это «Все каналы».
+    private fun effectiveZapCategory(): String = _zapCategory.value.let { if (it == "__recent__") ChannelCategoryFilter.ALL else it }
+
     private fun selectedCategoryFilter(): (com.platinum.ott.data.repository.ChannelUiItem) -> Boolean {
-        val raw = _zapCategory.value
+        val raw = effectiveZapCategory()
         val special = specialChannelIds()
         // «Особые» опустели (канал убрали из списка) — переключаем по всем, а не по пустоте.
         if (raw == ChannelCategoryFilter.SPECIAL && special.isEmpty()) return { true }
@@ -1164,10 +1308,11 @@ class PlayerViewModel @Inject constructor(
 
     /** Подпись для баннера: «Новости · 3 из 12». Для «Все каналы» подпись не нужна. */
     private suspend fun zapCategoryLabel(channelId: String): String? {
-        val raw = _zapCategory.value
+        val raw = effectiveZapCategory()
         if (raw == ChannelCategoryFilter.ALL) return null
         if (raw == ChannelCategoryFilter.SPECIAL && specialChannelIds().isEmpty()) return null
-        val all = channelRepository.getSubscribed().sortedBy { it.channelNumber }
+        // Лёгкий список (без потоков): для «3 из 12» полный разбор всех каналов не нужен.
+        val all = channelRepository.getSubscribedLight().sortedBy { it.channelNumber }
         val (pos, total) = ChannelCategoryFilter.positionIn(all, channelId, selectedCategoryFilter()) ?: return null
         return "${ChannelCategoryFilter.label(raw)} · $pos из $total"
     }
@@ -1190,6 +1335,16 @@ class PlayerViewModel @Inject constructor(
 
     suspend fun getSubscribedChannels(): List<com.platinum.ott.data.repository.ChannelUiItem> =
         runCatching { channelRepository.getSubscribed() }.getOrDefault(emptyList())
+
+    /** Выбор канала в боковой панели (она — тот же экран «Каналы»): категория переключения могла смениться там. */
+    fun switchToChannelById(id: String) {
+        _zapCategory.value = channelPrefs().getString(ChannelCategoryFilter.KEY_CATEGORY, ChannelCategoryFilter.ALL) ?: ChannelCategoryFilter.ALL
+        viewModelScope.launch {
+            val ch = runCatching { channelRepository.getById(id) }.getOrNull()
+            if (id != currentMovieId) loadMovie(id)
+            if (ch != null) showZapBanner(ch)
+        }
+    }
 
     fun switchToChannel(channel: com.platinum.ott.data.repository.ChannelUiItem) {
         if (channel.id != currentMovieId) loadMovie(channel.id)

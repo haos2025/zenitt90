@@ -67,6 +67,16 @@ object ChannelCategorizer {
         return ADULT_MARKERS.any { n.contains(it) }
     }
 
+    /**
+     * Составные группы списков iptv-org («Movies;Series», «Animation;Kids») — несколько категорий через «;».
+     * В интерфейсе это сотни лишних разделов, поэтому берём первую настоящую. Группы с кириллицей не трогаем.
+     */
+    private fun simplifyGroup(group: String?): String? {
+        if (group == null || ';' !in group || group.any { it in 'а'..'я' || it in 'А'..'Я' || it == 'ё' || it == 'Ё' }) return group
+        val parts = group.split(';').map { it.trim() }.filter { it.isNotEmpty() }
+        return parts.firstOrNull { !isTechnical(it) } ?: parts.firstOrNull() ?: group
+    }
+
     private fun isTechnical(group: String?): Boolean {
         val g = group?.trim()?.lowercase().orEmpty()
         return g.isEmpty() || g in TECHNICAL_GROUPS
@@ -86,7 +96,7 @@ object ChannelCategorizer {
 
         if (info.region != null || info.shift != null) return c(REGIONS)
 
-        providerGroups.firstOrNull { !it.isNullOrBlank() && !isTechnical(it) }?.let { return it.trim() }
+        providerGroups.firstOrNull { !it.isNullOrBlank() && !isTechnical(simplifyGroup(it)) }?.let { g -> simplifyGroup(g)?.trim()?.let { return it } }
 
         // Дальше — только «технические» группы: определяем по названию.
         val name = " " + info.baseName.lowercase().replace('ё', 'е') + " "

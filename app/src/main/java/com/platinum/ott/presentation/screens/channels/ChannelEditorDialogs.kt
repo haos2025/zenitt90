@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
@@ -159,7 +160,9 @@ internal fun TvActionCell(
     hint: String? = null,
     selected: Boolean = false,
     danger: Boolean = false,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    /** Компактная ячейка для плотных окон (редактор канала): ниже, мельче шрифт, подсказка в одну строку. */
+    compact: Boolean = false
 ) {
     val accent = if (danger) ZenithError else MaterialTheme.colorScheme.primary
     Surface(
@@ -179,17 +182,17 @@ internal fun TvActionCell(
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)
     ) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 8.dp),
+            Modifier.fillMaxWidth().heightIn(min = if (compact) 46.dp else 56.dp).padding(horizontal = if (compact) 12.dp else 14.dp, vertical = if (compact) 6.dp else 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (icon != null) {
-                Icon(icon, contentDescription = null, tint = if (danger) accent else ZenithOnSurface, modifier = Modifier.size(26.dp))
-                Spacer(Modifier.width(12.dp))
+                Icon(icon, contentDescription = null, tint = if (danger) accent else ZenithOnSurface, modifier = Modifier.size(if (compact) 22.dp else 26.dp))
+                Spacer(Modifier.width(if (compact) 10.dp else 12.dp))
             }
             Column(Modifier.weight(1f)) {
-                Text(label, fontSize = 18.sp, color = ZenithOnSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(label, fontSize = if (compact) 16.sp else 18.sp, color = ZenithOnSurface, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
                 if (!hint.isNullOrBlank()) {
-                    Text(hint, fontSize = 13.sp, color = ZenithOnSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(hint, fontSize = if (compact) 12.sp else 13.sp, color = ZenithOnSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
             if (selected) {
@@ -219,20 +222,21 @@ internal fun LazyGridScope.sectionTitle(text: String) {
 // Меню действий («Меню» в шапке экрана)
 // ---------------------------------------------------------------------------------------------
 
-/** Одно окно вместо россыпи кнопок в шапке: проверка, программа, правка, источники, раскладка. */
+/** Одно окно вместо россыпи кнопок в шапке: проверка, программа, правка, источники, блокировка 18+. Вид карточек — в «Настройках» и кнопкой в шапке. */
 @Composable
 internal fun ChannelsMenuDialog(
     editMode: Boolean,
     isChecking: Boolean,
     epgBusy: Boolean,
-    cardStyle: com.platinum.ott.ui.theme.CardStyle,
     onCheckAll: () -> Unit,
     onRefreshEpg: () -> Unit,
     onToggleEdit: () -> Unit,
     onOpenSources: () -> Unit,
-    onCardStyle: (com.platinum.ott.ui.theme.CardStyle) -> Unit,
     onDismiss: () -> Unit,
-    onParental: () -> Unit = {}
+    parentalLocked: Boolean = true,
+    onParental: () -> Unit = {},
+    // В боковой панели плеера переход в «Источники» недоступен (он уводит с экрана воспроизведения).
+    showSources: Boolean = true
 ) {
     TvModal(title = "Меню каналов", onDismiss = onDismiss, minCell = 320.dp) { first ->
         sectionTitle("Действия")
@@ -264,7 +268,7 @@ internal fun ChannelsMenuDialog(
                 selected = editMode
             )
         }
-        item {
+        if (showSources) item {
             TvActionCell(
                 "Источники",
                 onClick = { onOpenSources(); onDismiss() },
@@ -274,27 +278,12 @@ internal fun ChannelsMenuDialog(
         }
         item {
             TvActionCell(
-                "Каналы 18+ (PIN)",
+                if (parentalLocked) "Блокировка 18+ и «Особых»: включена" else "Блокировка 18+ и «Особых»: выключена",
                 onClick = { onParental(); onDismiss() },
                 icon = Icons.Default.Lock,
-                hint = "Задать PIN, открыть или закрыть доступ"
+                hint = if (parentalLocked) "Нажмите, чтобы выключить и показать каналы" else "Нажмите, чтобы включить и спрятать каналы",
+                selected = parentalLocked
             )
-        }
-        sectionTitle("Вид карточек каналов")
-        com.platinum.ott.ui.theme.CardStyle.entries.forEach { st ->
-            item {
-                TvActionCell(
-                    st.titleFor(com.platinum.ott.ui.theme.CardSection.CHANNELS),
-                    onClick = { onCardStyle(st); onDismiss() },
-                    icon = Icons.Default.Tv,
-                    hint = when (st) {
-                        com.platinum.ott.ui.theme.CardStyle.POSTER -> "Логотип сверху, название и передача снизу"
-                        com.platinum.ott.ui.theme.CardStyle.WIDE -> "Логотип слева, справа название и передача"
-                        com.platinum.ott.ui.theme.CardStyle.LIST -> "Строка с номером канала"
-                    },
-                    selected = st == cardStyle
-                )
-            }
         }
         item(span = { GridItemSpan(maxLineSpan) }) {
             TvActionCell("Закрыть", onClick = onDismiss, icon = Icons.Default.Close)
@@ -313,7 +302,10 @@ private fun healthText(status: String) = when (status) {
 }
 
 /**
- * Полный редактор канала. Кнопки перемещения окно не закрывают: можно нажимать «Выше» несколько раз подряд.
+ * Редактор канала (долгое OK на канале). Слева — карточка канала (логотип, название, номер, категория, состояние),
+ * справа — кнопки по группам: «Канал», «Положение», «Каталог», при необходимости «Список» и внизу «Удалить» / «Готово».
+ * Перемещение: «Переместить стрелками» закрывает окно и включает видимый режим захвата в списке (стрелки — двигать,
+ * OK — оставить, «Назад» — отмена); шагов «Выше/Ниже на 1» нет — их заменяет захват.
  * [position]/[total] — место канала в списке, который сейчас на экране (0 — не найден).
  */
 @Composable
@@ -329,8 +321,6 @@ internal fun ChannelEditorDialog(
     onCheck: () -> Unit,
     isSpecial: Boolean = false,
     onToggleSpecial: () -> Unit = {},
-    onUp: () -> Unit,
-    onDown: () -> Unit,
     onTop: () -> Unit,
     onBottom: () -> Unit,
     onGrab: () -> Unit,
@@ -339,100 +329,156 @@ internal fun ChannelEditorDialog(
     onCategory: () -> Unit,
     onSimilar: () -> Unit,
     onDelete: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    /** null — пункта «Править каналы» нет (в окне «Каналы» он в меню); true/false — текущее состояние правки (панель плеера). */
+    editMode: Boolean? = null,
+    onToggleEditMode: () -> Unit = {}
 ) {
     val canUp = position > 1
     val canDown = position in 1 until total
-    TvModal(
-        title = channel.canonicalName,
+    val two = { GridItemSpan(maxLineSpan) }
+    TvSplitModal(
         onDismiss = onDismiss,
-        minCell = 230.dp,
-        header = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(64.dp).clip(ZenithShapeMedium).background(Color.White.copy(alpha = 0.10f)), Alignment.Center) {
-                    if (channel.logo != null) {
-                        com.platinum.ott.presentation.components.ChannelLogoImage(model = channel.logo, name = channel.canonicalName, contentScale = ContentScale.Fit, modifier = Modifier.size(52.dp))
-                    } else {
-                        Text(channel.canonicalName.take(2).uppercase(), color = ZenithOnSurface.copy(alpha = 0.6f), style = MaterialTheme.typography.titleMedium)
-                    }
-                }
-                Spacer(Modifier.width(ZenithDimens.paddingM))
-                Column(Modifier.weight(1f)) {
-                    Text(channel.canonicalName, style = MaterialTheme.typography.headlineSmall, color = ZenithOnSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    val category = channel.category?.trim()?.ifBlank { null } ?: "Без категории"
-                    Text(
-                        "№${channel.channelNumber} · $category" + if (position > 0) " · позиция $position из $total" else "",
-                        style = MaterialTheme.typography.bodyMedium, color = ZenithOnSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        "Источников: ${channel.streamCount} · ${healthText(channel.healthStatus)}" +
-                            (channel.regionHint?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""),
-                        style = MaterialTheme.typography.bodySmall, color = ZenithOnSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
-                    )
+        info = {
+            Box(
+                Modifier.size(width = 120.dp, height = 76.dp).clip(ZenithShapeMedium).background(Color.White.copy(alpha = 0.10f)),
+                Alignment.Center
+            ) {
+                if (channel.logo != null) {
+                    com.platinum.ott.presentation.components.ChannelLogoImage(model = channel.logo, name = channel.canonicalName, contentScale = ContentScale.Fit, modifier = Modifier.size(width = 100.dp, height = 60.dp))
+                } else {
+                    Text(channel.canonicalName.take(2).uppercase(), color = ZenithOnSurface.copy(alpha = 0.7f), style = MaterialTheme.typography.headlineSmall)
                 }
             }
+            Spacer(Modifier.height(12.dp))
+            Text(channel.canonicalName, style = MaterialTheme.typography.titleLarge, color = ZenithOnSurface, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(6.dp))
+            val category = channel.category?.trim()?.ifBlank { null } ?: "Без категории"
+            InfoLine("Номер на пульте", "${channel.channelNumber}")
+            InfoLine("Категория", category)
+            if (position > 0) InfoLine("Место в списке", "$position из $total")
+            InfoLine("Источников", "${channel.streamCount}")
+            InfoLine("Состояние", healthText(channel.healthStatus))
+            channel.regionHint?.takeIf { it.isNotBlank() }?.let { InfoLine("Регион", it) }
         }
     ) { first ->
         sectionTitle("Канал")
         item {
             TvActionCell(
                 if (isFavorite) "Убрать из избранного" else "В избранное",
-                onClick = onToggleFavorite,
-                modifier = Modifier.focusRequester(first),
-                icon = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                selected = isFavorite
+                onClick = onToggleFavorite, modifier = Modifier.focusRequester(first), compact = true,
+                icon = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder, selected = isFavorite
             )
         }
         item {
             TvActionCell(
-                if (isSpecial) "Убрать из «Особых»" else "В «Особые» (18+, мода)",
-                onClick = onToggleSpecial,
-                icon = Icons.Default.Star,
-                selected = isSpecial,
-                hint = "Личный список, который ты ведёшь сам"
+                if (isSpecial) "Убрать из «Особых»" else "В «Особые»",
+                onClick = onToggleSpecial, compact = true, icon = Icons.Default.Star, selected = isSpecial
             )
         }
         item {
             TvActionCell(
                 if (channel.isHidden) "Показывать канал" else "Скрыть канал",
-                onClick = onToggleHidden,
+                onClick = onToggleHidden, compact = true,
                 icon = if (channel.isHidden) Icons.Default.Visibility else Icons.Default.VisibilityOff
             )
         }
-        item { TvActionCell("Название и регион", onClick = onRename, icon = Icons.Default.Edit, hint = "Переименовать, пометить регион") }
         item {
             TvActionCell(
                 if (isChecking) "Проверка…" else "Проверить сейчас",
-                onClick = onCheck, icon = Icons.Default.Refresh, enabled = !isChecking
+                onClick = onCheck, compact = true, icon = Icons.Default.Refresh, enabled = !isChecking
             )
         }
 
-        sectionTitle("Перемещение")
-        item {
+        sectionTitle("Положение")
+        item(span = two) {
             TvActionCell(
-                "Переместить стрелками", onClick = onGrab, icon = Icons.Default.OpenWith,
-                hint = "Канал двигается в списке — видно, куда он встаёт", enabled = total > 1
+                "Переместить стрелками", onClick = onGrab, compact = true, icon = Icons.Default.OpenWith,
+                hint = "Окно закроется: канал двигается в списке, OK — оставить, «Назад» — отмена", enabled = total > 1
             )
         }
-        item { TvActionCell("Выше на 1", onClick = onUp, icon = Icons.Default.KeyboardArrowUp, enabled = canUp) }
-        item { TvActionCell("Ниже на 1", onClick = onDown, icon = Icons.Default.KeyboardArrowDown, enabled = canDown) }
-        item { TvActionCell("В начало списка", onClick = onTop, icon = Icons.Default.VerticalAlignTop, enabled = canUp) }
-        item { TvActionCell("В конец списка", onClick = onBottom, icon = Icons.Default.VerticalAlignBottom, enabled = canDown) }
-        item { TvActionCell("На позицию…", onClick = onToPosition, icon = Icons.Default.SwapVert, hint = "Ввести место в списке", enabled = total > 1) }
-        item { TvActionCell("Номер канала…", onClick = onSetNumber, icon = Icons.Default.SwapVert, hint = "Тот, что набирают на пульте") }
+        item { TvActionCell("В начало списка", onClick = onTop, compact = true, icon = Icons.Default.VerticalAlignTop, enabled = canUp) }
+        item { TvActionCell("В конец списка", onClick = onBottom, compact = true, icon = Icons.Default.VerticalAlignBottom, enabled = canDown) }
+        item { TvActionCell("На позицию…", onClick = onToPosition, compact = true, icon = Icons.Default.SwapVert, enabled = total > 1) }
+        item { TvActionCell("Номер канала…", onClick = onSetNumber, compact = true, icon = Icons.Default.SwapVert) }
 
-        sectionTitle("Категория и объединение")
-        item { TvActionCell("Другая категория…", onClick = onCategory, icon = Icons.Default.CreateNewFolder, hint = "Выбрать или создать") }
-        item {
+        sectionTitle("Каталог")
+        item { TvActionCell("Название и регион", onClick = onRename, compact = true, icon = Icons.Default.Edit) }
+        item { TvActionCell("Другая категория…", onClick = onCategory, compact = true, icon = Icons.Default.CreateNewFolder) }
+        item(span = two) {
             TvActionCell(
-                "Объединить с похожим…", onClick = onSimilar, icon = Icons.Default.MergeType,
+                "Объединить с похожим…", onClick = onSimilar, compact = true, icon = Icons.Default.MergeType,
                 hint = "Тот же канал под другим написанием"
             )
         }
 
-        sectionTitle("Опасная зона")
-        item { TvActionCell("Удалить канал", onClick = onDelete, icon = Icons.Default.Delete, danger = true) }
-        item(span = { GridItemSpan(maxLineSpan) }) { TvActionCell("Готово", onClick = onDismiss, icon = Icons.Default.Check) }
+        if (editMode != null) {
+            sectionTitle("Список")
+            item(span = two) {
+                TvActionCell(
+                    if (editMode) "Закончить правку" else "Править каналы",
+                    onClick = onToggleEditMode, compact = true, icon = Icons.Default.Edit, selected = editMode,
+                    hint = if (editMode) "Скрытые каналы снова спрячутся" else "Показать скрытые каналы; OK на канале открывает это окно"
+                )
+            }
+        }
+
+        item(span = two) { Spacer(Modifier.height(2.dp)) }
+        item { TvActionCell("Удалить канал", onClick = onDelete, compact = true, icon = Icons.Default.Delete, danger = true) }
+        item { TvActionCell("Готово", onClick = onDismiss, compact = true, icon = Icons.Default.Check) }
+    }
+}
+
+/** Строка «подпись — значение» в карточке канала. */
+@Composable
+private fun InfoLine(label: String, value: String) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.Top) {
+        Text(label, fontSize = 13.sp, color = ZenithOnSurfaceVariant, modifier = Modifier.width(108.dp))
+        Text(value, fontSize = 14.sp, color = ZenithOnSurface, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+    }
+}
+
+/**
+ * Окно из двух частей: слева [info] (без фокуса), справа сетка кнопок в две колонки. Фокус при открытии — на
+ * ячейке с `focusRequester(first)`. Высота ограничена под экран ТВ (540 dp), длинное содержимое прокручивается.
+ */
+@Composable
+internal fun TvSplitModal(
+    onDismiss: () -> Unit,
+    info: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+    content: LazyGridScope.(first: FocusRequester) -> Unit
+) {
+    val first = remember { FocusRequester() }
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Row(
+            Modifier
+                .swallowOpeningKeyRelease()
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 880.dp)
+                .heightIn(max = 500.dp)
+                .clip(ZenithShapeLarge)
+                .background(ZenithSurface)
+                .border(1.dp, ZenithOnSurface.copy(alpha = 0.12f), ZenithShapeLarge)
+        ) {
+            Column(
+                Modifier
+                    .width(260.dp)
+                    .fillMaxHeight()
+                    .background(ZenithOnSurface.copy(alpha = 0.05f))
+                    .padding(ZenithDimens.paddingL)
+            ) { info() }
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                modifier = Modifier.weight(1f),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(ZenithDimens.paddingM),
+                horizontalArrangement = Arrangement.spacedBy(ZenithDimens.paddingS),
+                verticalArrangement = Arrangement.spacedBy(ZenithDimens.paddingS)
+            ) { content(first) }
+        }
+    }
+    LaunchedEffect(Unit) {
+        repeat(2) { withFrameNanos { } }
+        first.safeRequestFocus()
     }
 }
 
@@ -474,7 +520,7 @@ internal fun CategoryEditorDialog(
             )
         }
         item { TvActionCell("Переименовать…", onClick = onRename, icon = Icons.Default.Edit, hint = "Если имя уже есть — категории сольются") }
-        sectionTitle("Порядок категорий")
+        sectionTitle("Порядок категорий (окно закроется — категорию видно в списке, дальше ↑↓, OK — оставить)")
         item { TvActionCell("Выше на 1", onClick = onUp, icon = Icons.Default.KeyboardArrowUp, enabled = canUp) }
         item { TvActionCell("Ниже на 1", onClick = onDown, icon = Icons.Default.KeyboardArrowDown, enabled = canDown) }
         item { TvActionCell("В начало", onClick = onTop, icon = Icons.Default.VerticalAlignTop, enabled = canUp) }

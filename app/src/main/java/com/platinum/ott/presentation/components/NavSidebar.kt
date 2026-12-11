@@ -112,6 +112,11 @@ private enum class SidebarItem(
     SETTINGS("settings", "Настройки", Icons.Default.Settings),
 }
 
+/** Пункты каталога фильмов и сериалов: скрываются, когда он выключен (настройка «Источники»). */
+private val VOD_ROUTES = setOf("home", "search", "series", "favorites")
+/** Экраны каталога, с которых при выключенном каталоге уходим на «Каналы». */
+private val VOD_REDIRECT_ROUTES = setOf("home", "search", "series")
+
 private val CollapsedWidth = 88.dp
 private val ExpandedWidth = 300.dp
 
@@ -144,7 +149,20 @@ fun NavSidebar(
     val context = LocalContext.current
     remember { SidebarLayoutStore.ensureLoaded(context); true }
     val layout by SidebarLayoutStore.layout.collectAsState()
-    val visibleItems = orderedItems(layout).filter { !it.canHide() || it.route !in layout.hidden }
+    remember { com.platinum.ott.core.CatalogModeStore.ensureLoaded(context); true }
+    val vodOn by com.platinum.ott.core.CatalogModeStore.vodEnabled.collectAsState()
+    val visibleItems = orderedItems(layout)
+        .filter { !it.canHide() || it.route !in layout.hidden }
+        .filter { vodOn || it.route !in VOD_ROUTES }
+    // Каталог выключен (на ТВ по умолчанию): с его экранов уходим на «Каналы».
+    LaunchedEffect(vodOn, currentRoute) {
+        if (!vodOn && currentRoute in VOD_REDIRECT_ROUTES) {
+            navController.navigate("channels") {
+                popUpTo("home") { inclusive = true }
+                launchSingleTop = true
+            }
+        }
+    }
     var editing by remember { mutableStateOf(false) }
 
     var expanded by remember { mutableStateOf(false) }
@@ -158,7 +176,10 @@ fun NavSidebar(
     val focusManager = LocalFocusManager.current
     val composedAt = remember { SystemClock.uptimeMillis() }
     val requesters = remember { SidebarItem.values().associateWith { FocusRequester() } }
-    val activeRequester = requesters.getValue(activeItem)
+    // Текущий раздел может быть скрыт (например, «Главная» при выключенном каталоге, а экран — «Источники»):
+    // тогда вход в панель идёт на первый видимый пункт, иначе фокусу было бы некуда встать.
+    val focusItem = if (activeItem in visibleItems) activeItem else visibleItems.firstOrNull() ?: activeItem
+    val activeRequester = requesters.getValue(focusItem)
 
     LaunchedEffect(overlayOpen) {
         if (overlay && overlayOpen) {
@@ -352,14 +373,21 @@ private fun SidebarEntry(
 private fun SidebarEditorDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
     val layout by SidebarLayoutStore.layout.collectAsState()
-    val items = orderedItems(layout)
+    val all = orderedItems(layout)
+    remember { com.platinum.ott.core.CatalogModeStore.ensureLoaded(context); true }
+    val vodOn by com.platinum.ott.core.CatalogModeStore.vodEnabled.collectAsState()
+    // Выключенный каталог в редакторе не показываем; его пункты остаются на своих местах в сохранённом порядке.
+    val items = all.filter { vodOn || it.route !in VOD_ROUTES }
     val firstFocus = remember { FocusRequester() }
 
     fun move(index: Int, delta: Int) {
         val target = index + delta
         if (target !in items.indices) return
-        val routes = items.map { it.route }.toMutableList()
-        routes.add(target, routes.removeAt(index))
+        val routes = all.map { it.route }.toMutableList()
+        val a = routes.indexOf(items[index].route)
+        val b = routes.indexOf(items[target].route)
+        routes[a] = items[target].route
+        routes[b] = items[index].route
         SidebarLayoutStore.update(context) { it.copy(order = routes) }
     }
     fun toggle(item: SidebarItem) {

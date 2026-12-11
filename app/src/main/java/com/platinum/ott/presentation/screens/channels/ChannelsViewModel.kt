@@ -28,7 +28,7 @@ class ChannelsViewModel @Inject constructor(
         interfacePreferences.setCardStyle(com.platinum.ott.ui.theme.CardSection.CHANNELS, style)
 
     private val repository: ChannelRepository get() = sessionGraph.channelRepository
-    /** PIN на каналы 18+ (диалог в меню каналов). */
+    /** Блокировка каналов 18+ и «Особых» (переключатель в меню каналов). */
     val parental get() = sessionGraph.parentalControl
     private val healthChecker: ChannelHealthChecker get() = sessionGraph.channelHealthChecker
 
@@ -141,13 +141,29 @@ class ChannelsViewModel @Inject constructor(
     }
 
     /** Короткая сводка «сейчас в эфире» для строки списка: название, доля прошедшего и время конца. */
-    data class NowShort(val title: String, val progress: Float, val endMs: Long)
+    data class NowShort(val title: String, val progress: Float, val endMs: Long, val startMs: Long = 0L)
+
+    // Кэш «сейчас в эфире»: плитки при прокрутке/перестановке то появляются, то исчезают из композиции,
+    // и каждая раз за разом ходила в базу. Запись живёт 30 с и сбрасывается при обновлении программы.
+    private class NowCacheEntry(val atMs: Long, val value: NowShort?, val epgVer: Int)
+    private val nowCache = java.util.concurrent.ConcurrentHashMap<String, NowCacheEntry>()
 
     suspend fun nowShort(channelId: String): NowShort? = try {
         val now = System.currentTimeMillis()
-        sessionGraph.epgProgramRepository.getCurrentForChannel(channelId, now)?.let { p ->
-            val total = (p.endTimeMillis - p.startTimeMillis).coerceAtLeast(1L)
-            NowShort(p.title, ((now - p.startTimeMillis).toFloat() / total).coerceIn(0f, 1f), p.endTimeMillis)
+        val ver = _epgVersion.value
+        val hit = nowCache[channelId]
+        if (hit != null && hit.epgVer == ver && now - hit.atMs < 30_000L && (hit.value == null || hit.value.endMs > now)) {
+            hit.value?.let { v ->
+                val total = (v.endMs - v.startMs).coerceAtLeast(1L)
+                v.copy(progress = ((now - v.startMs).toFloat() / total).coerceIn(0f, 1f))
+            }
+        } else {
+            val fresh = sessionGraph.epgProgramRepository.getCurrentForChannel(channelId, now)?.let { p ->
+                val total = (p.endTimeMillis - p.startTimeMillis).coerceAtLeast(1L)
+                NowShort(p.title, ((now - p.startTimeMillis).toFloat() / total).coerceIn(0f, 1f), p.endTimeMillis, p.startTimeMillis)
+            }
+            nowCache[channelId] = NowCacheEntry(now, fresh, ver)
+            fresh
         }
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e

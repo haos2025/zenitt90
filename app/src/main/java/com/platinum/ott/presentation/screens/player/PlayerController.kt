@@ -31,6 +31,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -45,7 +46,7 @@ import com.platinum.ott.ui.theme.*
 enum class OverlayAction { PREV, PLAY, NEXT, EPISODES, CHANNELS, PROGRAM, LIVE, SUBTITLES, AUDIO, QUALITY, SPEED }
 
 /** Какие кнопки есть у данного типа воспроизведения (список один и тот же для рисования и для обработки пульта). */
-fun overlayActions(kind: PlayerKind, hasPrev: Boolean, hasNext: Boolean, hasAudioChoice: Boolean = true, hasSubtitleChoice: Boolean = true): List<OverlayAction> = buildList {
+fun overlayActions(kind: PlayerKind, hasPrev: Boolean, hasNext: Boolean, hasAudioChoice: Boolean = true, hasSubtitleChoice: Boolean = true, subtitlesEnabled: Boolean = false): List<OverlayAction> = buildList {
     if (kind == PlayerKind.SERIES && hasPrev) add(OverlayAction.PREV)
     add(OverlayAction.PLAY)
     if (kind == PlayerKind.SERIES && hasNext) add(OverlayAction.NEXT)
@@ -55,8 +56,10 @@ fun overlayActions(kind: PlayerKind, hasPrev: Boolean, hasNext: Boolean, hasAudi
         PlayerKind.CATCHUP -> { add(OverlayAction.LIVE); add(OverlayAction.CHANNELS); add(OverlayAction.PROGRAM) }
         PlayerKind.MOVIE -> {}
     }
-    // В прямом эфире без дорожек субтитров пункт бесполезен — не показываем (и не даём ему фокус).
-    if (hasSubtitleChoice || kind != PlayerKind.LIVE) add(OverlayAction.SUBTITLES)
+    // Как на телефоне: кнопка субтитров есть, только если у канала/передачи реально есть дорожки
+    // (или субтитры уже включены — чтобы их можно было выключить). Для фильмов/серий кнопка
+    // остаётся (внешний файл по ссылке), для эфира без дорожек — не показываем и не даём ей фокус.
+    if (hasSubtitleChoice || subtitlesEnabled || (kind != PlayerKind.LIVE && kind != PlayerKind.CATCHUP)) add(OverlayAction.SUBTITLES)
     if (hasAudioChoice) add(OverlayAction.AUDIO); add(OverlayAction.QUALITY)
     if (kind != PlayerKind.LIVE) add(OverlayAction.SPEED)
 }
@@ -103,7 +106,7 @@ fun PlayerController(
     modifier: Modifier = Modifier
 ) {
     val isLive = kind == PlayerKind.LIVE
-    val actions = overlayActions(kind, hasPreviousEpisode, hasNextEpisode, hasAudioChoice, hasSubtitleChoice)
+    val actions = overlayActions(kind, hasPreviousEpisode, hasNextEpisode, hasAudioChoice, hasSubtitleChoice, subtitlesEnabled)
     val videoSelected = selected == null
 
     AnimatedVisibility(
@@ -241,8 +244,10 @@ private fun RoundButton(icon: ImageVector, contentDescription: String, size: Dp,
         isPrimary -> MaterialTheme.colorScheme.primary
         else -> ZenithOnSurface.copy(alpha = 0.14f)
     }
+    val grow = if (selected) 1.08f else 1f
     Box(
-        modifier = Modifier.size(size).clip(CircleShape).background(container),
+        modifier = Modifier.size(size).graphicsLayer { scaleX = grow; scaleY = grow }.clip(CircleShape).background(container)
+            .then(if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, CircleShape) else Modifier),
         contentAlignment = Alignment.Center
     ) {
         Icon(icon, contentDescription, tint = if (selected) SelectedContent else if (isPrimary) Color(0xFF06222B) else ZenithOnSurface, modifier = Modifier.size(size * 0.52f))
@@ -251,8 +256,10 @@ private fun RoundButton(icon: ImageVector, contentDescription: String, size: Dp,
 
 @Composable
 private fun Pill(icon: ImageVector, label: String, selected: Boolean) {
+    val grow = if (selected) 1.06f else 1f
     Row(
-        Modifier.clip(ZenithShapePill).background(if (selected) SelectedFill else ZenithOnSurface.copy(alpha = 0.14f))
+        Modifier.graphicsLayer { scaleX = grow; scaleY = grow }.clip(ZenithShapePill).background(if (selected) SelectedFill else ZenithOnSurface.copy(alpha = 0.14f))
+            .then(if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, ZenithShapePill) else Modifier)
             .padding(horizontal = 18.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -265,8 +272,9 @@ private fun Pill(icon: ImageVector, label: String, selected: Boolean) {
 @Composable
 private fun SquareButton(icon: ImageVector, contentDescription: String, selected: Boolean, active: Boolean) {
     val shape: Shape = CircleShape
+    val grow = if (selected) 1.08f else 1f
     Box(
-        Modifier.size(46.dp).clip(shape)
+        Modifier.size(46.dp).graphicsLayer { scaleX = grow; scaleY = grow }.clip(shape)
             .background(
                 when {
                     selected -> SelectedFill
@@ -274,7 +282,8 @@ private fun SquareButton(icon: ImageVector, contentDescription: String, selected
                     else -> ZenithOnSurface.copy(alpha = 0.14f)
                 }
             )
-            .then(if (active && !selected) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, shape) else Modifier),
+            .then(if (active && !selected) Modifier.border(1.5.dp, MaterialTheme.colorScheme.primary, shape) else Modifier)
+            .then(if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, shape) else Modifier),
         contentAlignment = Alignment.Center
     ) {
         Icon(

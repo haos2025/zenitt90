@@ -1,7 +1,7 @@
 name: Build FFmpeg audio decoder AAR (Media3 1.4.0)
 
 # Отдельная ручная сборка. НЕ трогает приложение: собирает только AAR с
-# аудио-декодерами FFmpeg (AC-3, E-AC-3, MP2) из исходников Media3 тега 1.4.0
+# аудио-декодерами FFmpeg (AC-3, E-AC-3, MP1/MP2/MP3) из исходников Media3 тега 1.4.0
 # (та же версия, что в приложении), чтобы видео-путь плеера не менялся.
 # Результат — артефакт "ffmpeg-decoder-aar" (скачать со страницы запуска).
 
@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       decoders:
-        description: "Декодеры FFmpeg через пробел (минимум: ac3 eac3 mp2)"
+        description: "Декодеры FFmpeg через пробел (минимум: ac3 eac3 mp2 mp3)"
         required: true
-        default: "ac3 eac3 mp2"
+        default: "ac3 eac3 mp1 mp2 mp3"
 
 env:
   MEDIA_TAG: "1.4.0"
@@ -37,6 +37,18 @@ jobs:
 
       - name: Clone Media3 (tag 1.4.0)
         run: git clone --depth=1 --branch "$MEDIA_TAG" https://github.com/androidx/media.git media
+
+      # ВАЖНО: Media3 1.4.0 для MIME «audio/mpeg-L2» (MP2 из MPEG-TS, обычный звук эфирных/спутниковых
+      # каналов) и «audio/mpeg-L1» просит у FFmpeg декодер с именем "mp3" (только Layer III). В сборке с
+      # декодером mp2 плеер всё равно отвечал «декодера audio/mpeg-L2 в нём нет». Здесь L1 → "mp1", L2 → "mp2".
+      - name: Patch FfmpegLibrary - map MPEG Layer I/II to mp1/mp2 decoders
+        run: |
+          set -eux
+          F=media/libraries/decoder_ffmpeg/src/main/java/androidx/media3/decoder/ffmpeg/FfmpegLibrary.java
+          perl -0pi -e 's/      case MimeTypes\.AUDIO_MPEG:\n      case MimeTypes\.AUDIO_MPEG_L1:\n      case MimeTypes\.AUDIO_MPEG_L2:\n        return "mp3";/      case MimeTypes.AUDIO_MPEG:\n        return "mp3";\n      case MimeTypes.AUDIO_MPEG_L1:\n        return "mp1";\n      case MimeTypes.AUDIO_MPEG_L2:\n        return "mp2";/' "$F"
+          grep -n -A8 "case MimeTypes.AUDIO_MPEG:" "$F"
+          grep -q 'return "mp2";' "$F"
+          grep -q 'return "mp1";' "$F"
 
       - name: Clone FFmpeg (release/6.0)
         run: |

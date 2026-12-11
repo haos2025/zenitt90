@@ -31,6 +31,7 @@ class EpgRefreshWorker @AssistedInject constructor(
         sessionGraph.playlistSourceRepository.refreshEpgOnly()
         Result.success()
     } catch (e: Exception) {
+        com.platinum.ott.core.AppLog.e("Фон", "Обновление EPG: сбой, повтор позже", e)
         Result.retry()
     }
 

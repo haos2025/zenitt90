@@ -87,6 +87,8 @@ fun PhoneSourcesList(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val refreshingIds by viewModel.refreshingIds.collectAsStateWithLifecycle()
+    val openStatus by viewModel.openStatus.collectAsStateWithLifecycle()
+    val openBusy by viewModel.openBusy.collectAsStateWithLifecycle()
     var renameTarget by remember { mutableStateOf<SourceUiItem?>(null) }
     var deleteTarget by remember { mutableStateOf<SourceUiItem?>(null) }
     val context = LocalContext.current
@@ -111,6 +113,9 @@ fun PhoneSourcesList(
         ) {
             item(key = "add") {
                 Button(onClick = onAddSourceClick, modifier = Modifier.fillMaxWidth()) { Text("Добавить источник") }
+            }
+            if (filter != SourceFilter.CATALOG) item(key = "open_sources") {
+                PhoneOpenSourcesCard(status = openStatus, busy = openBusy, onAdd = { viewModel.addOpenRussianSources() })
             }
             if (onOpenWebCatalog != null) item(key = "web_catalog") { PhoneWebCatalogCard(onOpenSettings = onOpenWebCatalog) }
             if (onOpenWebCatalog != null) item(key = "web_catalogs") { PhoneWebCatalogsEntryCard(onOpen = onOpenWebCatalogs) }
@@ -286,6 +291,21 @@ private fun PhoneWebCatalogCard(onOpenSettings: () -> Unit, viewModel: WebCatalo
             }
             Switch(checked = cfg.enabled, onCheckedChange = { v -> viewModel.update { it.copy(enabled = v) } })
             IconButton(onClick = onOpenSettings) { Icon(Icons.Default.Settings, "Настройки веб-архива") }
+        }
+    }
+}
+
+/** Карточка «Открытые русскоязычные источники»: одной кнопкой подключает iptv-org (русский язык, Россия, Казахстан). */
+@Composable
+private fun PhoneOpenSourcesCard(status: String?, busy: Boolean, onAdd: () -> Unit) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(ZenithDimens.paddingM).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(ZenithDimens.paddingS)) {
+            Text("Открытые русскоязычные источники", style = MaterialTheme.typography.titleMedium)
+            Text(
+                status ?: "iptv-org: русский язык (все страны), Россия, Казахстан • каналы из них не скрываются автоскрытием",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Button(onClick = onAdd, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "Загрузка…" else "Подключить") }
         }
     }
 }

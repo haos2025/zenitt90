@@ -22,6 +22,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -83,12 +85,7 @@ fun PhoneChannelsBrowseScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) { viewModel.load() }
-    var parentalOpen by remember { mutableStateOf(false) }
-    if (parentalOpen) {
-        com.platinum.ott.presentation.screens.channels.ParentalDialog(
-            parental = viewModel.parental, onChanged = { viewModel.load() }, onDismiss = { parentalOpen = false }
-        )
-    }
+    var parentalLocked by remember { mutableStateOf(viewModel.parental.locked) }
     val epgBusy by viewModel.epgBusy.collectAsStateWithLifecycle()
     val epgVersion by viewModel.epgVersion.collectAsStateWithLifecycle()
     val isChecking by viewModel.isChecking.collectAsStateWithLifecycle()
@@ -113,7 +110,7 @@ fun PhoneChannelsBrowseScreen(
     var editMode by rememberSaveable { mutableStateOf(initialEdit || focusChannelId != null) }
     // Обычный режим — только видимые каналы; «Править» — все, скрытые приглушены.
     val subscribedChannels = remember(allChannels, editMode) { if (editMode) allChannels else allChannels.filter { it.isVisible } }
-    // «Особые» — личный список: показывается и когда основная категория канала скрыта, но не под нерозблокированным PIN-ом.
+    // «Особые» — личный список: показывается и когда основная категория канала скрыта, но не при включённой блокировке.
     val specialChannels = remember(allChannels, specialIds) { allChannels.filter { it.id in specialIds && !it.isHidden && !it.parentalLocked } }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var searchActive by rememberSaveable { mutableStateOf(false) }
@@ -130,6 +127,15 @@ fun PhoneChannelsBrowseScreen(
         (if (selectedCategory == ChannelCategoryFilter.SPECIAL) specialChannels else subscribedChannels)
             .filter { ChannelCategoryFilter.matches(selectedCategory, favorites, it, specialIds) }
             .filter { ChannelNameMatcher.matchesQuery(it.canonicalName, searchQuery) }
+    }
+
+    // В «Избранных» и «Особых» вместо общего номера — место канала в этом списке (по полному списку, до поиска).
+    val listPlaces: Map<String, Int>? = remember(subscribedChannels, specialChannels, selectedCategory, favorites) {
+        when (selectedCategory) {
+            ChannelCategoryFilter.FAV -> subscribedChannels.filter { it.id in favorites }.mapIndexed { i, c -> c.id to i + 1 }.toMap()
+            ChannelCategoryFilter.SPECIAL -> specialChannels.mapIndexed { i, c -> c.id to i + 1 }.toMap()
+            else -> null
+        }
     }
 
     // ---- состояния окон
@@ -192,7 +198,7 @@ fun PhoneChannelsBrowseScreen(
         topBar = {
             Column {
                 TopAppBar(
-                    title = { Text(if (editMode) "Править каналы" else "Каналы") },
+                    title = { Text(if (editMode) "Правка" else "Каналы", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     navigationIcon = { IconButton(onClick = { if (editMode) setEdit(false) else onBackPressed() }) { Icon(Icons.Filled.ArrowBack, contentDescription = "Назад") } },
                     actions = {
                         IconButton(onClick = { searchActive = !searchActive; if (!searchActive) searchQuery = "" }) { Icon(Icons.Filled.Search, contentDescription = "Поиск") }
@@ -201,17 +207,37 @@ fun PhoneChannelsBrowseScreen(
                                 enabled = !epgBusy,
                                 onClick = { viewModel.refreshEpg { msg -> android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show() } }
                             ) { Icon(Icons.Filled.Refresh, contentDescription = "Обновить программу") }
-                        } else {
-                            TextButton(onClick = onOpenSources) { Text("Источники") }
-                            IconButton(onClick = { viewModel.checkAll() }, enabled = !isChecking) {
-                                if (isChecking) CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                                else Icon(Icons.Filled.Refresh, contentDescription = "Проверить все каналы")
-                            }
                         }
-                        IconButton(onClick = { parentalOpen = true }) { Icon(Icons.Filled.Lock, contentDescription = "Каналы 18+ (PIN)") }
+                        IconButton(onClick = {
+                            viewModel.parental.setLocked(!parentalLocked)
+                            parentalLocked = viewModel.parental.locked
+                            viewModel.load()
+                        }) {
+                            Icon(
+                                if (parentalLocked) Icons.Filled.Lock else Icons.Filled.LockOpen,
+                                contentDescription = if (parentalLocked) "Блокировка 18+ и «Особых» включена, нажмите чтобы выключить" else "Блокировка 18+ и «Особых» выключена, нажмите чтобы включить",
+                                tint = if (parentalLocked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         IconButton(onClick = { setEdit(!editMode) }) {
                             if (editMode) Icon(Icons.Filled.Check, contentDescription = "Готово")
                             else Icon(Icons.Filled.Edit, contentDescription = "Править")
+                        }
+                        // В «Правке» «Источники» и «Проверить все каналы» убраны в меню «⋮»: пять значков и текстовая кнопка
+                        // раньше съедали всю ширину шапки, и заголовок сжимался в узкий столбик.
+                        if (editMode) {
+                            var moreOpen by remember { mutableStateOf(false) }
+                            Box {
+                                IconButton(onClick = { moreOpen = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "Ещё") }
+                                DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false }) {
+                                    DropdownMenuItem(text = { Text("Источники") }, onClick = { moreOpen = false; onOpenSources() })
+                                    DropdownMenuItem(
+                                        text = { Text(if (isChecking) "Проверка…" else "Проверить все каналы") },
+                                        enabled = !isChecking,
+                                        onClick = { moreOpen = false; viewModel.checkAll() }
+                                    )
+                                }
+                            }
                         }
                     }
                 )
@@ -289,6 +315,7 @@ fun PhoneChannelsBrowseScreen(
                 fun RowFor(ch: ChannelUiItem) {
                     ChannelRow(
                         item = ch,
+                        number = listPlaces?.get(ch.id) ?: ch.channelNumber,
                         style = chStyle,
                         isFavorite = ch.id in favorites,
                         epgVersion = epgVersion,
@@ -480,6 +507,7 @@ private fun EditChannelRow(item: ChannelUiItem, highlight: Boolean, onClick: () 
 @Composable
 private fun ChannelRow(
     item: ChannelUiItem,
+    number: Int,
     style: CardStyle,
     isFavorite: Boolean,
     epgVersion: Int,
@@ -545,7 +573,7 @@ private fun ChannelRow(
                 .padding(horizontal = ZenithDimens.paddingM, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("${item.channelNumber}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), modifier = Modifier.width(34.dp))
+            Text("$number", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), modifier = Modifier.width(34.dp))
             Box(Modifier.size(46.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp)).background(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.10f)), Alignment.Center) {
                 if (item.logo != null) com.platinum.ott.presentation.components.ChannelLogoImage(model = item.logo, name = item.canonicalName, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize(0.72f))
                 else Text(item.canonicalName.take(2).uppercase(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))

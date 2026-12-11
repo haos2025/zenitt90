@@ -1,1 +1,16 @@
-<full-backup-content><exclude domain="sharedpref" path="zenith_auth_prefs.xml" /></full-backup-content>
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Что НЕ уходит в облачный бэкап Google и не переносится на новое устройство: база zenith.db (в ней логины и пароли
+    источников Xtream и ссылки M3U с токенами), ключи привязки устройств, прокси, журналы. Остальные настройки
+    (внешний вид, плеер, субтитры) восстанавливаются. Избранное и история синхронизируются через «Мои устройства».
+-->
+<full-backup-content>
+    <exclude domain="sharedpref" path="zenith_auth_prefs.xml" />
+    <exclude domain="sharedpref" path="zenith_proxy_pool.xml" />
+    <exclude domain="database" path="zenith.db" />
+    <exclude domain="database" path="zenith.db-wal" />
+    <exclude domain="database" path="zenith.db-shm" />
+    <exclude domain="sharedpref" path="zenith_pairing.xml" />
+    <exclude domain="file" path="app_log" />
+    <exclude domain="file" path="crash_logs" />
+</full-backup-content>

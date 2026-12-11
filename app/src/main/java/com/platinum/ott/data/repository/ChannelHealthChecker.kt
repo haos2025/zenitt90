@@ -10,6 +10,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.TimeUnit
+import com.platinum.ott.core.proxy.withGeoFallback
 
 // Базовый интервал повторной проверки для "unknown"/"alive" стрима — не
 // имеет смысла проверять чаще, живой эфир не меняет статус каждую минуту.
@@ -42,7 +43,10 @@ private const val MAX_CONCURRENT_CHECKS = 4
 class ChannelHealthChecker(
     private val channelDao: ChannelDao,
     private val channelStreamDao: ChannelStreamDao,
-    private val hiddenStore: HiddenChannelsStore
+    private val hiddenStore: HiddenChannelsStore,
+    // Тот же маршрут, что у плеера: если включены прокси для каналов, закрытых по гео, проверка идёт через них и
+    // не помечает «мёртвым» канал, который через прокси играет. Без пула (null) — только напрямую, как раньше.
+    private val proxyPool: com.platinum.ott.core.proxy.ProxyPool? = null
 ) {
     /** Автоскрытие нерусских; задаётся в SessionGraph. */
     @Volatile var policy: ChannelPolicy? = null
@@ -51,11 +55,18 @@ class ChannelHealthChecker(
     // для mediaHttpClient в PlayerViewModel.kt (архивная нестабильность
     // некоторых IPTV-хостов, не только archive.org).
     private val client: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        val builder = OkHttpClient.Builder()
             .connectTimeout(CHECK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .readTimeout(CHECK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
-            .build()
+        if (proxyPool != null) builder.withGeoFallback(proxyPool) else builder.build()
+    }
+
+    private enum class Probe {
+        /** Ответил 200/206. */ ALIVE,
+        /** Явный отказ «нет такого потока» (404/410 и т.п.). */ DEAD,
+        /** Таймаут, обрыв, 5xx, 429 — может быть секундный сбой сети или раздатчика. */ SOFT_FAIL,
+        /** 401/403/451 — чаще всего гео-блок или защита от неизвестного клиента; доказательством «мёртвый» не служит. */ BLOCKED
     }
 
     /**
@@ -86,13 +97,27 @@ class ChannelHealthChecker(
     }
 
     private suspend fun checkOne(stream: ChannelStreamEntity) {
-        val alive = probe(stream)
-        val newFailures = if (alive) 0 else stream.consecutiveFailures + 1
+        val result = probe(stream)
+        val (status, failures) = when (result) {
+            Probe.ALIVE -> "alive" to 0
+            Probe.DEAD -> "dead" to stream.consecutiveFailures + 1
+            // Одиночный таймаут (слабый Wi-Fi, секундная перегрузка раздатчика) не должен ставить «мёртвый» и перебивать
+            // ручной priority: «dead» — только со второй неудачи подряд.
+            Probe.SOFT_FAIL -> {
+                val n = stream.consecutiveFailures + 1
+                (if (n >= 2) "dead" else "unknown") to n
+            }
+            // Гео/доступ: статус неизвестен, а не «мёртвый»; проверять чаще раза в час незачем.
+            Probe.BLOCKED -> "unknown" to stream.consecutiveFailures.coerceAtLeast(2)
+        }
+        if (result != Probe.ALIVE) {
+            com.platinum.ott.core.AppLog.i("Каналы", "Проверка: ${stream.rawTitle ?: stream.channelId} → $status (${result.name.lowercase()}) | ${com.platinum.ott.core.AppLog.maskUrl(stream.streamUrl)}")
+        }
         channelStreamDao.updateCheckResult(
             id = stream.id,
             timestamp = System.currentTimeMillis(),
-            status = if (alive) "alive" else "dead",
-            consecutiveFailures = newFailures
+            status = status,
+            consecutiveFailures = failures
         )
     }
 
@@ -107,14 +132,21 @@ class ChannelHealthChecker(
      * реальных IPTV-раздатчиков на него не отвечает вовсе (405/таймаут),
      * хотя GET у них рабочий.
      */
-    private fun probe(stream: ChannelStreamEntity): Boolean {
+    private fun probe(stream: ChannelStreamEntity): Probe {
         return try {
             val builder = Request.Builder().url(stream.streamUrl).header("Range", "bytes=0-1")
-            stream.userAgent?.let { builder.header("User-Agent", it) }
+            builder.header("User-Agent", stream.userAgent ?: com.platinum.ott.core.PlaybackPrefs.userAgent)
             stream.referrer?.let { builder.header("Referer", it) }
-            client.newCall(builder.build()).execute().use { it.isSuccessful }
+            client.newCall(builder.build()).execute().use {
+                when {
+                    it.isSuccessful -> Probe.ALIVE
+                    it.code == 401 || it.code == 403 || it.code == 451 -> Probe.BLOCKED
+                    it.code == 404 || it.code == 410 -> Probe.DEAD
+                    else -> Probe.SOFT_FAIL
+                }
+            }
         } catch (_: Exception) {
-            false
+            Probe.SOFT_FAIL
         }
     }
 

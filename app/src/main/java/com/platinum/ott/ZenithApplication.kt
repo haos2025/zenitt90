@@ -55,6 +55,8 @@ class ZenithApplication : Application(), ImageLoaderFactory, Configuration.Provi
         // лениво сам при первом инжекте (первый экран, который его
         // запросит — обычно HomeViewModel, т.к. Home стартовый экран), явный
         // init()-вызов здесь больше не нужен.
+        com.platinum.ott.core.AppLog.init(this)
+        com.platinum.ott.core.PlaybackPrefs.init(this)
         setupCrashHandler()
         reportLastCrash()
         // Раньше ни канал уведомлений не создавался, ни воркер не ставился
@@ -65,16 +67,26 @@ class ZenithApplication : Application(), ImageLoaderFactory, Configuration.Provi
         // о новом контенте от плагинов, PluginApi.showNewContent()) нигде не
         // регистрировался, поэтому такие уведомления молча не показывались.
         com.platinum.ott.worker.NotificationHelper.createChannels(this)
-        SeriesUpdateWorker.enqueue(this)
-        ChannelHealthCheckWorker.enqueue(this)
-        EpgCleanupWorker.enqueue(this)
-        com.platinum.ott.worker.EpgRefreshWorker.enqueue(this)
-        // Автосинхронизация через сервер (работает, только если устройство уже зарегистрировано
-        // и она не выключена — см. AutoSyncWorker). Подписку на таблицы делаем вне главного потока.
-        com.platinum.ott.sync.AutoSync.enqueuePeriodic(this)
-        com.platinum.ott.sync.AutoSync.requestSoon(this, 20)
+        // Фоновые задачи (воркеры, автосинхронизация) не нужны в первые секунды: на слабой приставке они
+        // конкурируют за процессор и диск с самым важным — первым экраном и стартом канала. Ставим их в очередь
+        // через 25 секунд после запуска процесса, вне главного потока.
         CoroutineScope(Dispatchers.IO).launch {
+            kotlinx.coroutines.delay(DEFERRED_START_MS)
+            SeriesUpdateWorker.enqueue(this@ZenithApplication)
+            ChannelHealthCheckWorker.enqueue(this@ZenithApplication)
+            EpgCleanupWorker.enqueue(this@ZenithApplication)
+            com.platinum.ott.worker.EpgRefreshWorker.enqueue(this@ZenithApplication)
+            // Автосинхронизация через сервер (работает, только если устройство уже зарегистрировано
+            // и она не выключена — см. AutoSyncWorker). Подписку на таблицы делаем вне главного потока.
+            com.platinum.ott.sync.AutoSync.enqueuePeriodic(this@ZenithApplication)
+            com.platinum.ott.sync.AutoSync.requestSoon(this@ZenithApplication, 20)
             com.platinum.ott.sync.AutoSync.observeChanges(this@ZenithApplication, database, authPreferences)
+        }
+        // Прогрев прокси для закрытых по гео каналов: если функция включена, список ищется заранее,
+        // и первый такой канал не ждёт поиска. Не мешает запуску: через несколько секунд и вне главного потока.
+        CoroutineScope(Dispatchers.IO).launch {
+            kotlinx.coroutines.delay(4_000)
+            com.platinum.ott.core.proxy.ProxyPool.get(this@ZenithApplication).ensureFresh()
         }
     }
 
@@ -114,7 +126,7 @@ class ZenithApplication : Application(), ImageLoaderFactory, Configuration.Provi
         .crossfade(true)
         .memoryCache {
             MemoryCache.Builder(this)
-                .maxSizePercent(0.25) // до 25% доступной памяти приложения под декодированные постеры
+                .maxSizePercent(0.15) // до 15% доступной памяти приложения под декодированные постеры (на стике с 2 ГБ 25% — много)
                 .build()
         }
         .diskCache {
@@ -131,7 +143,8 @@ class ZenithApplication : Application(), ImageLoaderFactory, Configuration.Provi
                 val logDir = File(filesDir, "crash_logs"); logDir.mkdirs()
                 val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
                 val sw = StringWriter(); throwable.printStackTrace(PrintWriter(sw))
-                File(logDir, "crash_$ts.txt").writeText("Thread: ${thread.name}\\n$sw")
+                File(logDir, "crash_$ts.txt").writeText("Thread: ${thread.name}\n$sw")
+                com.platinum.ott.core.AppLog.crash("АВАРИЯ", "Поток ${thread.name}: ${throwable.javaClass.simpleName}: ${throwable.message}", throwable)
                 pruneOldCrashLogs(logDir)
             } catch (_: Exception) {}
             defaultHandler?.uncaughtException(thread, throwable)
@@ -175,6 +188,7 @@ class ZenithApplication : Application(), ImageLoaderFactory, Configuration.Provi
                             .append(" pss_mb=").append(info.pss / 1024).append(" rss_mb=").append(info.rss / 1024)
                             .append('\n')
                         newest = maxOf(newest, info.timestamp)
+                        com.platinum.ott.core.AppLog.w("Система", "Прошлый запуск завершён: reason=${info.reason} (${exitReasonName(info.reason)}), ${info.description ?: "без описания"}, rss=${info.rss / 1024} МБ")
                     }
                 }
                 // Та же причина уходит в логи Render с первым запросом следующей сессии (поле ex),
@@ -212,7 +226,12 @@ class ZenithApplication : Application(), ImageLoaderFactory, Configuration.Provi
             .forEach { it.delete() }
     }
 
+    private fun exitReasonName(reason: Int) = when (reason) {
+        2 -> "сигнал"; 3 -> "нехватка памяти"; 4 -> "сбой Java"; 5 -> "сбой native"; 6 -> "не отвечал (ANR)"; 7 -> "ошибка запуска"; else -> "прочее"
+    }
+
     companion object {
+        private const val DEFERRED_START_MS = 25_000L
         private const val MAX_CRASH_LOGS = 20
     }
 }

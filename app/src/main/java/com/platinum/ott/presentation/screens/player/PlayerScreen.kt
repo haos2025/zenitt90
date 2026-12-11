@@ -28,7 +28,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import com.platinum.ott.core.KeyAction
+import com.platinum.ott.core.KeyContext
+import com.platinum.ott.core.KeyPress
 import com.platinum.ott.core.LiveArrowMode
+import com.platinum.ott.core.RemoteKey
 import com.platinum.ott.core.companion.LocalNetworkUtils
 import com.platinum.ott.core.platform.ZenithDimens
 import com.platinum.ott.core.platform.safeRequestFocus
@@ -96,6 +100,12 @@ fun PlayerScreen(
     var programs by remember { mutableStateOf<List<com.platinum.ott.data.local.entity.EpgProgramEntity>?>(null) }
     // «Сейчас / далее» для постоянной шапки оверлея на живом канале.
     var liveInfo by remember { mutableStateOf<ZapBannerInfo?>(null) }
+    // Назначение кнопок: состояние текущего нажатия (короткое/долгое), см. KeyHoldState внизу файла.
+    val keyHold = remember { KeyHoldState() }
+    // Кнопка оверлея, с которой открыли окно/меню: после закрытия («Назад» по шагам) подсветка возвращается на неё.
+    var returnAction by remember { mutableStateOf<OverlayAction?>(null) }
+    // Быстрое меню: стоит ли текущее в избранном (null — неизвестно/недоступно). Грузится при открытии меню.
+    var quickFavorite by remember { mutableStateOf<Boolean?>(null) }
 
     // Кнопки перемотки/эпизодов в капсуле — decorative (см.
     // PlayerController.kt: не получают фокус пульта напрямую, реальное
@@ -129,7 +139,8 @@ fun PlayerScreen(
     LaunchedEffect(zapBuffer) {
         if (zapBuffer.isEmpty()) return@LaunchedEffect
         if (zapBuffer.length < ZAP_MAX_DIGITS) delay(ZAP_INPUT_TIMEOUT_MS)
-        zapBuffer.toIntOrNull()?.let { viewModel.zapToChannelNumber(it) }
+        // «0» одной цифрой — быстрый возврат на предыдущий канал (у многих пультов нет клавиши LAST).
+        zapBuffer.toIntOrNull()?.let { if (it == 0) viewModel.returnToPreviousChannel() else viewModel.zapToChannelNumber(it) }
         zapBuffer = ""
     }
     // РЕДИЗАЙН (заппинг стрелками вверх/вниз + мини-EPG баннер) — отдельно
@@ -176,15 +187,6 @@ fun PlayerScreen(
     // Само окно ожидания и приём — в PhoneInputOverlay.
     var showPhoneInput by remember { mutableStateOf(false) }
 
-    // У ExoPlayer нет готового Flow под текущую позицию — опрашиваем, пока экран Ready
-    LaunchedEffect(uiState) {
-        while (uiState is PlayerUiState.Ready) {
-            currentPositionMs = viewModel.exoPlayer.currentPosition.coerceAtLeast(0L)
-            bufferedPositionMs = viewModel.exoPlayer.bufferedPosition.coerceAtLeast(0L)
-            delay(500)
-        }
-    }
-
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
 
     val menuOpen = (uiState as? PlayerUiState.Ready)?.showPlaybackMenu == true
@@ -192,6 +194,23 @@ fun PlayerScreen(
     val readyState = uiState as? PlayerUiState.Ready
     val isLiveKind = movieId.startsWith("ch_") && readyState != null && !readyState.isCatchup
     val modalOpen = modal != PlayerModal.NONE
+
+    // У ExoPlayer нет готового Flow под текущую позицию — опрашиваем, но только пока она где-то видна:
+    // пока показана капсула управления, либо тонкая полоска прогресса (не в прямом эфире). Раньше опрос шёл
+    // всегда, каждые 500 мс, и каждый тик перекомпоновал весь экран плеера — даже при скрытом оверлее и в эфире,
+    // где позиция не нужна; на слабой приставке это лишняя нагрузка.
+    val needPosition = controlsVisible || (overlaySettings.showProgressStrip && !isLiveKind)
+    LaunchedEffect(uiState is PlayerUiState.Ready, needPosition) {
+        if (!needPosition) return@LaunchedEffect
+        val interval = if (controlsVisible) 500L else 1000L
+        while (uiState is PlayerUiState.Ready) {
+            val pos = viewModel.exoPlayer.currentPosition.coerceAtLeast(0L)
+            val buf = viewModel.exoPlayer.bufferedPosition.coerceAtLeast(0L)
+            if (pos != currentPositionMs) currentPositionMs = pos
+            if (buf != bufferedPositionMs) bufferedPositionMs = buf
+            delay(interval)
+        }
+    }
 
     // Автоскрытие (если включено в настройках). Само «показать» делает touchControls() в
     // обработчике клавиш — этот эффект ничего не показывает насильно, поэтому ручное
@@ -222,10 +241,8 @@ fun PlayerScreen(
                 val sid = readyState?.seriesId
                 episodes = if (sid != null) viewModel.getEpisodeList(sid) else emptyList()
             }
-            PlayerModal.CHANNELS -> {
-                channelsList = null
-                channelsList = viewModel.getSubscribedChannels()
-            }
+            // Панель каналов (ChannelsSidePanel) сама грузит данные — тот же экран, что и окно «Каналы».
+            PlayerModal.CHANNELS -> {}
             PlayerModal.PROGRAM -> {
                 programs = null
                 val ch = viewModel.getCurrentChannel()
@@ -233,6 +250,9 @@ fun PlayerScreen(
                 val now = System.currentTimeMillis()
                 val archiveMs = (ch?.catchupDaysAvailable ?: 0).coerceAtLeast(1) * 86_400_000L
                 programs = if (ch != null) viewModel.getChannelProgram(ch.id, now - archiveMs, now + 2 * 86_400_000L) else emptyList()
+            }
+            PlayerModal.QUICK -> {
+                quickFavorite = if (viewModel.canFavoriteCurrent()) viewModel.isCurrentFavorite() else null
             }
             PlayerModal.NONE -> {}
         }
@@ -261,7 +281,9 @@ fun PlayerScreen(
     // поведение, что у «Назад» (см. BackHandler ниже, настройка backClosesAll).
     fun closeMenuAfterPick() {
         viewModel.dismissPlaybackMenu()
-        selectedAction = null
+        val back = returnAction; returnAction = null
+        // Режим «Назад по шагам»: фокус возвращается на кнопку, с которой открыли меню (а не теряется).
+        selectedAction = if (overlaySettings.backClosesAll) null else back
         if (overlaySettings.backClosesAll) controlsVisible = false else touchControls()
     }
 
@@ -269,7 +291,11 @@ fun PlayerScreen(
     // BackHandler надёжнее, чем перехват Key.Back: работает и с жестом/системной кнопкой.
     fun handleBack() {
         val closeAll = overlaySettings.backClosesAll
-        fun afterWindowClosed() { selectedAction = null; if (closeAll) controlsVisible = false else touchControls() }
+        fun afterWindowClosed() {
+            val back = returnAction; returnAction = null
+            selectedAction = if (closeAll) null else back
+            if (closeAll) controlsVisible = false else touchControls()
+        }
         when {
             autoNext != null -> viewModel.cancelAutoNext()
             uiState !is PlayerUiState.Ready -> onBackPressed()
@@ -290,6 +316,18 @@ fun PlayerScreen(
             .focusRequester(focusRequester)
             .focusable()
             .onPreviewKeyEvent { event ->
+                // Нажатие, которое уже сработало как «долгое», дальше (повторы и отпускание) никому не отдаём:
+                // иначе открывшееся окно (список каналов, быстрое меню) получило бы «хвост» этого нажатия и само
+                // нажало бы строку под фокусом. Новое нажатие той же клавиши снимает защиту.
+                val swallowed = keyHold.swallow
+                if (swallowed != null && event.key == swallowed) {
+                    if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) {
+                        keyHold.swallow = null
+                    } else {
+                        if (event.type == KeyEventType.KeyUp) keyHold.swallow = null
+                        return@onPreviewKeyEvent true
+                    }
+                }
                 // Пока идёт отсчёт автозапуска: OK — следующая серия сразу, Назад — отмена (остаёмся на этой серии).
                 if (autoNext != null) {
                     if (event.key == Key.Back) { if (event.type == KeyEventType.KeyDown) viewModel.cancelAutoNext(); return@onPreviewKeyEvent true }
@@ -308,6 +346,18 @@ fun PlayerScreen(
                 false
             }
             .onKeyEvent { event ->
+                // Отпускание клавиши: если у неё есть долгое назначение и долгое не сработало — выполняем короткое.
+                if (event.type == KeyEventType.KeyUp) {
+                    val pending = keyHold.pendingShort
+                    if (pending != null && pending == event.key) {
+                        val run = keyHold.pendingRun
+                        keyHold.pendingShort = null
+                        keyHold.pendingRun = null
+                        run?.invoke()
+                        return@onKeyEvent true
+                    }
+                    return@onKeyEvent false
+                }
                 if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
                 val ready = uiState as? PlayerUiState.Ready ?: return@onKeyEvent false
                 val isChannel = movieId.startsWith("ch_")
@@ -338,11 +388,13 @@ fun PlayerScreen(
                     }
                     Key.ChannelUp -> { if (isChannel) { viewModel.zapToNextChannel(); touchControls(); return@onKeyEvent true } else return@onKeyEvent false }
                     Key.ChannelDown -> { if (isChannel) { viewModel.zapToPreviousChannel(); touchControls(); return@onKeyEvent true } else return@onKeyEvent false }
+                    // Клавиша «LAST» (KEYCODE_LAST_CHANNEL) — предыдущий канал.
+                    Key(android.view.KeyEvent.KEYCODE_LAST_CHANNEL) -> { if (isChannel && viewModel.returnToPreviousChannel()) { touchControls(); return@onKeyEvent true } else return@onKeyEvent false }
                     else -> {}
                 }
 
                 val kind = playerKindOf(movieId, ready)
-                val actions = overlayActions(kind, ready.previousEpisodeId != null, ready.nextEpisodeId != null, ready.audioTracks.isNotEmpty(), ready.subtitleTracks.isNotEmpty())
+                val actions = overlayActions(kind, ready.previousEpisodeId != null, ready.nextEpisodeId != null, ready.audioTracks.isNotEmpty(), ready.subtitleTracks.isNotEmpty(), ready.subtitlesEnabled)
                 val canSeek = !isChannel || ready.isCatchup
                 val isCenter = event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter
 
@@ -359,6 +411,14 @@ fun PlayerScreen(
                         event.key == Key.DirectionDown -> { touchControls(); true }
                         isCenter -> {
                             touchControls()
+                            // Зажатое OK не должно «нажимать» кнопку повторно.
+                            if (event.nativeKeyEvent.repeatCount > 0) return@onKeyEvent true
+                            // Запоминаем кнопку, открывающую окно/меню: после закрытия подсветка вернётся на неё.
+                            returnAction = when (actions[idx]) {
+                                OverlayAction.EPISODES, OverlayAction.CHANNELS, OverlayAction.PROGRAM,
+                                OverlayAction.SUBTITLES, OverlayAction.AUDIO, OverlayAction.QUALITY, OverlayAction.SPEED -> actions[idx]
+                                else -> null
+                            }
                             when (actions[idx]) {
                                 OverlayAction.PLAY -> viewModel.togglePlayPause()
                                 OverlayAction.PREV -> viewModel.playPreviousEpisode()
@@ -384,63 +444,165 @@ fun PlayerScreen(
                 // и архиве стрелки всегда перематывают (см. ниже).
                 val liveNow = isChannel && !ready.isCatchup
                 val arrowMode = overlaySettings.liveArrowMode
-                val firstRepeat = event.nativeKeyEvent.repeatCount == 0 // повторы зажатой клавиши не переключают каналы
-                when {
-                    // UP_DOWN_ZAP: Вверх/Вниз заняты каналами, поэтому OK показывает оверлей и входит в его кнопки.
-                    liveNow && arrowMode == LiveArrowMode.UP_DOWN_ZAP && isCenter -> {
-                        if (!controlsVisible) touchControls()
-                        else { selectedAction = actions.firstOrNull { it == OverlayAction.CHANNELS } ?: actions.first(); touchControls() }
-                        true
-                    }
-                    isCenter -> { touchControls(); viewModel.togglePlayPause(); true }
-                    // LEFT_RIGHT_ZAP: Вправо/Влево — следующий/предыдущий канал.
-                    liveNow && arrowMode == LiveArrowMode.LEFT_RIGHT_ZAP && (event.key == Key.DirectionRight || event.key == Key.DirectionLeft) -> {
-                        if (firstRepeat) {
-                            if (event.key == Key.DirectionRight) viewModel.zapToNextChannel() else viewModel.zapToPreviousChannel()
+                // Прежняя логика «на видео»: в эфире — режим «Стрелки в эфире», в фильмах — перемотка.
+                // Работает для кнопок, у которых назначение «По режиму» (см. «Назначение кнопок»).
+                fun legacyVideoKey(e: KeyEvent): Boolean {
+                    val firstRepeat = e.nativeKeyEvent.repeatCount == 0 // повторы зажатой клавиши не переключают каналы
+                    return when {
+                        // UP_DOWN_ZAP: Вверх/Вниз заняты каналами, поэтому OK показывает оверлей и входит в его кнопки.
+                        liveNow && arrowMode == LiveArrowMode.UP_DOWN_ZAP && isCenter -> {
+                            if (!controlsVisible) touchControls()
+                            else { selectedAction = actions.firstOrNull { it == OverlayAction.CHANNELS } ?: actions.first(); touchControls() }
+                            true
                         }
-                        true
-                    }
-                    // UP_DOWN_ZAP: Вверх/Вниз — каналы, Влево — список каналов, Вправо — программа.
-                    liveNow && arrowMode == LiveArrowMode.UP_DOWN_ZAP && (event.key == Key.DirectionUp || event.key == Key.DirectionDown) -> {
-                        if (firstRepeat) {
-                            if (event.key == Key.DirectionUp) viewModel.zapToNextChannel() else viewModel.zapToPreviousChannel()
+                        isCenter -> { touchControls(); viewModel.togglePlayPause(); true }
+                        // LEFT_RIGHT_ZAP: Вправо/Влево — следующий/предыдущий канал.
+                        liveNow && arrowMode == LiveArrowMode.LEFT_RIGHT_ZAP && (e.key == Key.DirectionRight || e.key == Key.DirectionLeft) -> {
+                            if (firstRepeat) {
+                                if (e.key == Key.DirectionRight) viewModel.zapToNextChannel() else viewModel.zapToPreviousChannel()
+                            }
+                            true
                         }
-                        true
+                        // UP_DOWN_ZAP: Вверх/Вниз — каналы, Влево — список каналов, Вправо — программа.
+                        liveNow && arrowMode == LiveArrowMode.UP_DOWN_ZAP && (e.key == Key.DirectionUp || e.key == Key.DirectionDown) -> {
+                            if (firstRepeat) {
+                                if (e.key == Key.DirectionUp) viewModel.zapToNextChannel() else viewModel.zapToPreviousChannel()
+                            }
+                            true
+                        }
+                        liveNow && arrowMode == LiveArrowMode.UP_DOWN_ZAP && e.key == Key.DirectionLeft -> { modal = PlayerModal.CHANNELS; true }
+                        liveNow && arrowMode == LiveArrowMode.UP_DOWN_ZAP && e.key == Key.DirectionRight -> { modal = PlayerModal.PROGRAM; true }
+                        // CLASSIC: Влево/Вправо в эфире ничего не делают (только показывают оверлей).
+                        liveNow && arrowMode == LiveArrowMode.CLASSIC && (e.key == Key.DirectionRight || e.key == Key.DirectionLeft) -> { touchControls(); true }
+                        // CLASSIC: Вверх в эфире — список каналов (как раньше).
+                        liveNow && arrowMode == LiveArrowMode.CLASSIC && e.key == Key.DirectionUp -> { modal = PlayerModal.CHANNELS; true }
+                        e.key == Key.DirectionRight -> {
+                            touchControls()
+                            if (canSeek) { showSeekToast("+10 сек"); seekPulseNonce++; viewModel.seekForward() }
+                            true
+                        }
+                        e.key == Key.DirectionLeft -> {
+                            touchControls()
+                            if (canSeek) { showSeekToast("-10 сек"); seekPulseNonce++; viewModel.seekBackward() }
+                            true
+                        }
+                        e.key == Key.DirectionDown -> {
+                            if (!controlsVisible) touchControls()
+                            else { selectedAction = OverlayAction.PLAY; touchControls() }
+                            true
+                        }
+                        e.key == Key.DirectionUp -> {
+                            when {
+                                !controlsVisible -> touchControls()
+                                else -> hideControls()
+                            }
+                            true
+                        }
+                        else -> {
+                            val digit = digitFromKey(e.key)
+                            if (digit != null && isChannel) {
+                                zapBuffer = (zapBuffer + digit).takeLast(ZAP_MAX_DIGITS)
+                                true
+                            } else false
+                        }
                     }
-                    liveNow && arrowMode == LiveArrowMode.UP_DOWN_ZAP && event.key == Key.DirectionLeft -> { modal = PlayerModal.CHANNELS; true }
-                    liveNow && arrowMode == LiveArrowMode.UP_DOWN_ZAP && event.key == Key.DirectionRight -> { modal = PlayerModal.PROGRAM; true }
-                    // CLASSIC: Влево/Вправо в эфире ничего не делают (только показывают оверлей).
-                    liveNow && arrowMode == LiveArrowMode.CLASSIC && (event.key == Key.DirectionRight || event.key == Key.DirectionLeft) -> { touchControls(); true }
-                    // CLASSIC: Вверх в эфире — список каналов (как раньше).
-                    liveNow && arrowMode == LiveArrowMode.CLASSIC && event.key == Key.DirectionUp -> { modal = PlayerModal.CHANNELS; true }
-                    event.key == Key.DirectionRight -> {
+                }
+
+                // Выполнение назначенного действия. from — какая кнопка его вызвала.
+                fun perform(action: KeyAction, from: RemoteKey) {
+                    when (action) {
+                        KeyAction.SHOW_PANEL -> {
+                            if (!controlsVisible) touchControls()
+                            else {
+                                // OK в эфире входит в кнопки с «Каналов», остальные кнопки — с «Воспроизведения».
+                                selectedAction = if (from == RemoteKey.OK && liveNow) (actions.firstOrNull { it == OverlayAction.CHANNELS } ?: actions.first()) else OverlayAction.PLAY
+                                touchControls()
+                            }
+                        }
+                        KeyAction.TOGGLE_PANEL -> if (!controlsVisible) touchControls() else hideControls()
+                        KeyAction.HIDE_PANEL -> hideControls()
+                        KeyAction.PLAY_PAUSE -> { touchControls(); viewModel.togglePlayPause() }
+                        KeyAction.SEEK_FORWARD, KeyAction.SEEK_BACK -> {
+                            val fwd = action == KeyAction.SEEK_FORWARD
+                            touchControls()
+                            if (canSeek) { showSeekToast(if (fwd) "+10 сек" else "-10 сек"); seekPulseNonce++; viewModel.seekBy(if (fwd) 10_000L else -10_000L) }
+                        }
+                        KeyAction.NEXT_CHANNEL -> if (isChannel) viewModel.zapToNextChannel() else touchControls()
+                        KeyAction.PREV_CHANNEL -> if (isChannel) viewModel.zapToPreviousChannel() else touchControls()
+                        KeyAction.LAST_CHANNEL -> if (isChannel && viewModel.returnToPreviousChannel()) touchControls()
+                        KeyAction.CHANNELS_LIST -> if (isChannel) { returnAction = null; modal = PlayerModal.CHANNELS } else touchControls()
+                        KeyAction.PROGRAM -> if (isChannel) { returnAction = null; modal = PlayerModal.PROGRAM } else touchControls()
+                        KeyAction.RESTART_PROGRAM -> if (liveNow) {
+                            restartScope.launch { showSeekToast(viewModel.restartCurrentProgram() ?: "С начала передачи") }
+                        } else touchControls()
+                        KeyAction.EPISODES -> if (ready.seriesId != null) { returnAction = null; modal = PlayerModal.EPISODES } else touchControls()
+                        KeyAction.NEXT_EPISODE -> if (ready.nextEpisodeId != null) viewModel.playNextEpisode() else touchControls()
+                        KeyAction.PREV_EPISODE -> if (ready.previousEpisodeId != null) viewModel.playPreviousEpisode() else touchControls()
+                        KeyAction.QUICK_MENU -> { returnAction = null; quickFavorite = null; modal = PlayerModal.QUICK }
+                        KeyAction.PLAYBACK_MENU -> { returnAction = null; viewModel.togglePlaybackMenu() }
+                        KeyAction.AUDIO -> { returnAction = null; viewModel.openPlaybackMenu(PlaybackMenuTab.AUDIO) }
+                        KeyAction.SUBTITLES -> { returnAction = null; viewModel.openPlaybackMenu(PlaybackMenuTab.SUBTITLES) }
+                        KeyAction.QUALITY -> { returnAction = null; viewModel.openPlaybackMenu(PlaybackMenuTab.QUALITY) }
+                        KeyAction.SPEED -> { returnAction = null; viewModel.openPlaybackMenu(PlaybackMenuTab.SPEED) }
+                        KeyAction.FAVORITE -> {
+                            if (viewModel.canFavoriteCurrent()) restartScope.launch { showSeekToast(viewModel.toggleCurrentFavorite()) }
+                            else showSeekToast("Для этого в избранное нельзя")
+                        }
+                        else -> {} // DEFAULT / NONE — ничего
+                    }
+                }
+
+                val remote = remoteKeyOf(event.key) ?: return@onKeyEvent legacyVideoKey(event)
+                val ctx = if (liveNow) KeyContext.LIVE else KeyContext.VOD
+                val bindings = overlaySettings.keyBindings
+                val shortAction = bindings.get(remote, ctx, KeyPress.SHORT)
+                val longAction = bindings.get(remote, ctx, KeyPress.LONG)
+                val rep = event.nativeKeyEvent.repeatCount
+
+                // Долгое назначение есть: короткое выполняем при отпускании (если долгое не успело сработать).
+                if (bindings.hasLong(remote, ctx)) {
+                    if (rep == 0) {
+                        keyHold.pendingShort = event.key
+                        keyHold.longFired = false
+                        keyHold.pendingRun = { if (shortAction == KeyAction.DEFAULT) legacyVideoKey(event) else perform(shortAction, remote) }
+                    } else if (keyHold.pendingShort == event.key && !keyHold.longFired) {
+                        keyHold.longFired = true
+                        keyHold.pendingShort = null
+                        keyHold.pendingRun = null
+                        keyHold.swallow = event.key
+                        perform(longAction, remote)
+                    }
+                    return@onKeyEvent true
+                }
+
+                // В фильмах «По режиму» для Влево/Вправо = перемотка (при удержании ускоряется).
+                val effShort = if (shortAction == KeyAction.DEFAULT && !liveNow && remote == RemoteKey.LEFT) KeyAction.SEEK_BACK
+                    else if (shortAction == KeyAction.DEFAULT && !liveNow && remote == RemoteKey.RIGHT) KeyAction.SEEK_FORWARD
+                    else shortAction
+                when (effShort) {
+                    KeyAction.DEFAULT -> legacyVideoKey(event)
+                    KeyAction.SEEK_FORWARD, KeyAction.SEEK_BACK -> {
+                        val fwd = effShort == KeyAction.SEEK_FORWARD
                         touchControls()
-                        if (canSeek) { showSeekToast("+10 сек"); seekPulseNonce++; viewModel.seekForward() }
-                        true
-                    }
-                    event.key == Key.DirectionLeft -> {
-                        touchControls()
-                        if (canSeek) { showSeekToast("-10 сек"); seekPulseNonce++; viewModel.seekBackward() }
-                        true
-                    }
-                    event.key == Key.DirectionDown -> {
-                        if (!controlsVisible) touchControls()
-                        else { selectedAction = OverlayAction.PLAY; touchControls() }
-                        true
-                    }
-                    event.key == Key.DirectionUp -> {
-                        when {
-                            !controlsVisible -> touchControls()
-                            else -> hideControls()
+                        if (canSeek) {
+                            val t = event.nativeKeyEvent.eventTime
+                            if (rep == 0) { keyHold.seekAccumMs = 0L; keyHold.lastSeekAt = 0L }
+                            // Удержание: шаг растёт 10 → 30 → 60 → 120 с, не чаще раза в SEEK_REPEAT_MS.
+                            if (rep == 0 || t - keyHold.lastSeekAt >= SEEK_REPEAT_MS) {
+                                val step = if (rep == 0) 10_000L else seekStepForHold(t - event.nativeKeyEvent.downTime)
+                                keyHold.lastSeekAt = t
+                                keyHold.seekAccumMs += step
+                                seekPulseNonce++
+                                viewModel.seekBy(if (fwd) step else -step)
+                                showSeekToast(formatSeekToast(fwd, keyHold.seekAccumMs, step))
+                            }
                         }
                         true
                     }
                     else -> {
-                        val digit = digitFromKey(event.key)
-                        if (digit != null && isChannel) {
-                            zapBuffer = (zapBuffer + digit).takeLast(ZAP_MAX_DIGITS)
-                            true
-                        } else false
+                        // Остальные действия — один раз на нажатие (повторы зажатой клавиши не срабатывают).
+                        if (rep == 0) perform(effShort, remote)
+                        true
                     }
                 }
             }
@@ -451,7 +613,11 @@ fun PlayerScreen(
         AndroidView(
             factory = { ctx ->
                 android.view.LayoutInflater.from(ctx)
-                    .inflate(com.platinum.ott.R.layout.player_view_texture, null) as PlayerView
+                    .inflate(
+                        if (com.platinum.ott.core.PlaybackPrefs.videoOutput == com.platinum.ott.core.PlaybackPrefs.VideoOutput.SURFACE)
+                            com.platinum.ott.R.layout.player_view_surface else com.platinum.ott.R.layout.player_view_texture,
+                        null
+                    ) as PlayerView
             },
             update = {
                 it.player = viewModel.exoPlayer
@@ -512,14 +678,8 @@ fun PlayerScreen(
                         seriesTitle = state.title, episodes = episodes, currentId = viewModel.currentId,
                         onPick = { m -> modal = PlayerModal.NONE; selectedAction = null; viewModel.playEpisode(m.id) }
                     )
-                    PlayerModal.CHANNELS -> ChannelsModal(
-                        channels = channelsList, currentId = viewModel.currentId,
-                        nowPlaying = { id -> viewModel.nowPlaying(id) },
-                        onReorder = { ids, id, to -> viewModel.reorderChannel(ids, id, to) },
-                        special = remember { viewModel.specialChannelIds() },
-                        activeCategory = viewModel.zapCategory.value,
-                        onCategory = { viewModel.setZapCategory(it) },
-                        onPick = { c -> modal = PlayerModal.NONE; selectedAction = null; viewModel.switchToChannel(c) }
+                    PlayerModal.CHANNELS -> ChannelsSidePanel(
+                        onPick = { id -> modal = PlayerModal.NONE; selectedAction = null; viewModel.switchToChannelById(id) }
                     )
                     PlayerModal.PROGRAM -> ProgramModal(
                         channel = programChannel, programs = programs, nowMs = System.currentTimeMillis(),
@@ -527,11 +687,33 @@ fun PlayerScreen(
                         onWatchLive = { modal = PlayerModal.NONE; viewModel.playLive() },
                         onWatchCatchup = { startMs, endMs -> modal = PlayerModal.NONE; viewModel.playCatchup(startMs, endMs) }
                     )
+                    PlayerModal.QUICK -> QuickMenuModal(
+                        title = state.title.ifBlank { "Быстрое меню" },
+                        items = buildList {
+                            if (viewModel.canFavoriteCurrent()) {
+                                add(QuickMenuItem(if (quickFavorite == true) "Убрать из избранного" else "В избранное") {
+                                    modal = PlayerModal.NONE
+                                    restartScope.launch { showSeekToast(viewModel.toggleCurrentFavorite()) }
+                                })
+                            }
+                            if (state.audioTracks.isNotEmpty()) {
+                                add(QuickMenuItem("Аудиодорожка", "${state.audioTracks.size}") { modal = PlayerModal.NONE; viewModel.openPlaybackMenu(PlaybackMenuTab.AUDIO) })
+                            }
+                            add(QuickMenuItem("Субтитры", if (state.subtitleTracks.isEmpty()) "нет дорожек" else if (state.subtitlesEnabled) "включены" else "выключены") {
+                                modal = PlayerModal.NONE; viewModel.openPlaybackMenu(PlaybackMenuTab.SUBTITLES)
+                            })
+                            if (state.variants.size > 1) {
+                                add(QuickMenuItem("Качество", resolutionLabel(viewModel.exoPlayer.videoSize)) { modal = PlayerModal.NONE; viewModel.openPlaybackMenu(PlaybackMenuTab.QUALITY) })
+                            }
+                            add(QuickMenuItem("Все настройки воспроизведения") { modal = PlayerModal.NONE; viewModel.togglePlaybackMenu() })
+                        }
+                    )
                     PlayerModal.NONE -> {}
                 }
                 if (state.showPlaybackMenu) {
                     PlaybackMenuOverlay(
-                        tab = state.menuTab,
+                        requestedTab = state.menuTab,
+                        isLiveLike = playerKindOf(movieId, state).let { it == PlayerKind.LIVE || it == PlayerKind.CATCHUP },
                         onTabChange = { viewModel.setMenuTab(it) },
                         variants = state.variants,
                         currentVariant = state.currentVariant,
@@ -544,11 +726,6 @@ fun PlayerScreen(
                         onSelectSubtitle = { viewModel.selectSubtitleTrack(it); closeMenuAfterPick() },
                         onDisableSubtitles = { viewModel.disableSubtitles(); closeMenuAfterPick() },
                         onRequestExternalSubtitleFromPhone = { viewModel.dismissPlaybackMenu(); showPhoneInput = true },
-                        autoSubtitleState = autoSubtitleState,
-                        onToggleAutoSubtitles = {
-                            if (autoSubtitleState == AutoSubtitleState.Off) viewModel.enableAutoSubtitles()
-                            else viewModel.disableAutoSubtitles()
-                        },
                         playbackSpeed = state.playbackSpeed,
                         onSelectSpeed = { viewModel.setPlaybackSpeed(it); closeMenuAfterPick() },
                         onDismiss = { closeMenuAfterPick() },
@@ -739,4 +916,44 @@ private fun playerKindOf(movieId: String, state: PlayerUiState.Ready): PlayerKin
     movieId.startsWith("ch_") -> if (state.isCatchup) PlayerKind.CATCHUP else PlayerKind.LIVE
     state.seriesId != null -> PlayerKind.SERIES
     else -> PlayerKind.MOVIE
+}
+
+/** Состояние текущего нажатия кнопки пульта (короткое/долгое назначение, перемотка при удержании). */
+private class KeyHoldState {
+    /** Клавиша, чьё короткое действие ждёт отпускания (у неё есть долгое назначение). */
+    var pendingShort: Key? = null
+    var pendingRun: (() -> Unit)? = null
+    var longFired = false
+    /** Клавиша, уже сработавшая как «долгая»: её повторы и отпускание не передаются дальше. */
+    var swallow: Key? = null
+    var lastSeekAt = 0L
+    var seekAccumMs = 0L
+}
+
+private fun remoteKeyOf(key: Key): RemoteKey? = when (key) {
+    Key.DirectionUp -> RemoteKey.UP
+    Key.DirectionDown -> RemoteKey.DOWN
+    Key.DirectionLeft -> RemoteKey.LEFT
+    Key.DirectionRight -> RemoteKey.RIGHT
+    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> RemoteKey.OK
+    else -> null
+}
+
+/** Не чаще одного шага перемотки за это время при удержании Влево/Вправо. */
+private const val SEEK_REPEAT_MS = 200L
+
+/** Шаг перемотки по времени удержания: 10 с → 30 с (с 1,5 с) → 60 с (с 4 с) → 120 с (с 8 с). */
+private fun seekStepForHold(heldMs: Long): Long = when {
+    heldMs < 1_500L -> 10_000L
+    heldMs < 4_000L -> 30_000L
+    heldMs < 8_000L -> 60_000L
+    else -> 120_000L
+}
+
+/** «+1 мин 10 сек · шаг 30 с»: накопленная перемотка за это нажатие и текущий шаг. */
+private fun formatSeekToast(forward: Boolean, accumMs: Long, stepMs: Long): String {
+    val total = (accumMs / 1000).toInt()
+    val text = if (total < 60) "$total сек" else "${total / 60} мин" + if (total % 60 != 0) " ${total % 60} сек" else ""
+    val step = if (stepMs > 10_000L) " · шаг ${stepMs / 1000} с" else ""
+    return (if (forward) "+" else "-") + text + step
 }

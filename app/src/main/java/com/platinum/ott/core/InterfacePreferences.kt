@@ -99,8 +99,43 @@ class InterfacePreferences(context: Context) {
         get() = prefs.getBoolean("player_auto_play_next", true)
         set(value) = prefs.edit().putBoolean("player_auto_play_next", value).apply()
 
+    /** Боковая панель «Каналы» в плеере ТВ: true — слева (по умолчанию), false — справа. */
+    var channelsPanelLeft: Boolean
+        get() = prefs.getBoolean("player_channels_panel_left", true)
+        set(value) = prefs.edit().putBoolean("player_channels_panel_left", value).apply()
+
+    /** Непрозрачность подложки панели «Каналы»: 0.3…1. */
+    var channelsPanelAlpha: Float
+        get() = prefs.getFloat("player_channels_panel_alpha", 0.7f).coerceIn(0.3f, 1f)
+        set(value) = prefs.edit().putFloat("player_channels_panel_alpha", value.coerceIn(0.3f, 1f)).apply()
+
+    // --- Назначение кнопок пульта (см. core/RemoteKeyBindings.kt) ---
+    /** Явно заданные назначения; всё остальное — значения по умолчанию. Битые/устаревшие значения игнорируются. */
+    fun remoteKeyBindings(): RemoteKeyBindings {
+        val map = HashMap<String, KeyAction>()
+        for (k in RemoteKey.values()) for (c in KeyContext.values()) for (p in KeyPress.values()) {
+            val id = RemoteKeyBindings.id(k, c, p)
+            val raw = prefs.getString(id, null) ?: continue
+            val a = runCatching { KeyAction.valueOf(raw) }.getOrNull() ?: continue
+            // Действие должно подходить контексту (иначе кнопка «замолчит» из-за старого значения).
+            if (a.availableIn(c)) map[id] = a
+        }
+        return RemoteKeyBindings(map)
+    }
+
+    fun setRemoteKeyBinding(key: RemoteKey, ctx: KeyContext, press: KeyPress, action: KeyAction) {
+        prefs.edit().putString(RemoteKeyBindings.id(key, ctx, press), action.name).apply()
+    }
+
+    /** Сбросить все назначения кнопок к значениям по умолчанию. */
+    fun resetRemoteKeyBindings() {
+        val e = prefs.edit()
+        for (k in RemoteKey.values()) for (c in KeyContext.values()) for (p in KeyPress.values()) e.remove(RemoteKeyBindings.id(k, c, p))
+        e.apply()
+    }
+
     fun playerOverlaySettings() = PlayerOverlaySettings(
         controlsHideDelayMs, showProgressStrip, progressStripDp, keepControlsWhenPaused, showBuffered,
-        liveArrowMode, backClosesAll, autoPlayNextEpisode
+        liveArrowMode, backClosesAll, autoPlayNextEpisode, remoteKeyBindings()
     )
 }

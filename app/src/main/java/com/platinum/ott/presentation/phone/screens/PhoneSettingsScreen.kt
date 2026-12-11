@@ -92,6 +92,20 @@ private fun CategoryPage(category: SettingsCategory, navController: NavHostContr
             val quality by viewModel.quality.collectAsStateWithLifecycle()
             val subsByDefault by viewModel.subsByDefault.collectAsStateWithLifecycle()
             val subsAuto by viewModel.subsAutoGenerate.collectAsStateWithLifecycle()
+            val videoOutput by viewModel.videoOutput.collectAsStateWithLifecycle()
+            val userAgentMode by viewModel.userAgentMode.collectAsStateWithLifecycle()
+            SettingsCard {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Вывод видео", color = ZenithOnSurface, modifier = Modifier.weight(1f))
+                    Button(onClick = { viewModel.cycleVideoOutput() }) { Text(videoOutput.title) }
+                }
+                CardDivider()
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("User-Agent для потоков", color = ZenithOnSurface, modifier = Modifier.weight(1f))
+                    Button(onClick = { viewModel.cycleUserAgent() }) { Text(userAgentMode.title) }
+                }
+            }
+            Spacer(Modifier.height(ZenithDimens.paddingM))
             SettingsCard {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("Качество по умолчанию", color = ZenithOnSurface, modifier = Modifier.weight(1f))
@@ -179,6 +193,69 @@ private fun CategoryPage(category: SettingsCategory, navController: NavHostContr
                     Text("«Назад» закрывает все окна плеера", color = ZenithOnSurface, modifier = Modifier.weight(1f))
                     Switch(checked = overlay.backClosesAll, onCheckedChange = { viewModel.setBackClosesAll(it) })
                 }
+            }
+            Spacer(Modifier.height(ZenithDimens.paddingM))
+            val proxy by viewModel.proxyState.collectAsStateWithLifecycle()
+            val proxyHttp by viewModel.proxyAllowHttp.collectAsStateWithLifecycle()
+            var showProxyRisk by remember { mutableStateOf(false) }
+            var showOwnProxy by remember { mutableStateOf(false) }
+            SettingsCard {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Прокси для закрытых каналов", color = ZenithOnSurface)
+                        Text("Сначала напрямую, при отказе (403, 451, таймаут) — через прокси", color = ZenithOnSurface.copy(alpha = 0.6f), style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(checked = proxy.enabled, onCheckedChange = { on ->
+                        if (!on) viewModel.setProxyEnabled(false)
+                        else if (!viewModel.setProxyEnabled(true)) showProxyRisk = true
+                    })
+                }
+                CardDivider()
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Свой прокси", color = ZenithOnSurface)
+                        Text(
+                            if (proxy.hasOwn) proxy.summary else "Не задан. Ваш сервер надёжнее публичных: он не видит чужих и не подменяет поток",
+                            color = ZenithOnSurface.copy(alpha = 0.6f), style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    TextButton(onClick = { showOwnProxy = true }) { Text(if (proxy.hasOwn) "Изменить" else "Указать") }
+                }
+                if (proxy.enabled && !proxy.hasOwn) {
+                    CardDivider()
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Через прокси обычные http-потоки", color = ZenithOnSurface)
+                            Text("Логины и пароли Xtream через публичный прокси не отправляются никогда", color = ZenithOnSurface.copy(alpha = 0.6f), style = MaterialTheme.typography.bodySmall)
+                        }
+                        Switch(checked = proxyHttp, onCheckedChange = { viewModel.setProxyAllowHttp(it) })
+                    }
+                }
+                if (proxy.enabled) {
+                    CardDivider()
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (proxy.hasOwn) "Проверить свой прокси" else proxy.summary, color = ZenithOnSurface.copy(alpha = 0.7f), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { viewModel.refreshProxies() }, enabled = !proxy.refreshing) { Text(if (proxy.hasOwn) "Проверить" else "Обновить") }
+                        if (!proxy.hasOwn) TextButton(onClick = { viewModel.clearProxies() }) { Text("Сбросить") }
+                    }
+                }
+                CardDivider()
+                Text(com.platinum.ott.presentation.screens.settings.PROXY_RISK_TEXT, color = ZenithOnSurface.copy(alpha = 0.6f), style = MaterialTheme.typography.bodySmall)
+            }
+            if (showProxyRisk) {
+                com.platinum.ott.presentation.screens.settings.ProxyRiskDialog(
+                    onAccept = { viewModel.acceptProxyRisk(); viewModel.setProxyEnabled(true); showProxyRisk = false },
+                    onDismiss = { showProxyRisk = false },
+                )
+            }
+            if (showOwnProxy) {
+                com.platinum.ott.presentation.screens.settings.OwnProxyDialog(
+                    initial = "",
+                    hasOwn = proxy.hasOwn,
+                    onSave = { viewModel.setOwnProxy(it) },
+                    onClear = { viewModel.clearOwnProxy() },
+                    onDismiss = { showOwnProxy = false },
+                )
             }
         }
         SettingsCategory.APPEARANCE -> {
@@ -312,6 +389,8 @@ private fun CategoryPage(category: SettingsCategory, navController: NavHostContr
             val versionName = remember {
                 try { context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "—" } catch (_: Exception) { "—" }
             }
+            NavCard("Журнал ошибок", "Сбои плеера, сети и аварии") { navController.navigate("error_log") }
+            Spacer(Modifier.height(ZenithDimens.paddingM))
             SettingsCard {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("Версия приложения", color = ZenithOnSurface, modifier = Modifier.weight(1f))

@@ -3,9 +3,6 @@ package com.platinum.ott.data.playlist
 import org.xml.sax.Attributes
 import org.xml.sax.helpers.DefaultHandler
 import java.io.InputStream
-import java.text.SimpleDateFormat
-import java.util.Locale
-import java.util.TimeZone
 import javax.xml.parsers.SAXParserFactory
 
 /**
@@ -32,18 +29,40 @@ data class XmltvProgram(
 // без таймзоны): считаем UTC — сам стандарт XMLTV этого не требует, но
 // большинство реальных генераторов пишут offset всегда, случай без него
 // на практике редкий.
-private val TIMESTAMP_REGEX = Regex("^(\\d{14})\\s*([+-]\\d{4})?$")
-
-private fun parseXmltvTimestamp(raw: String): Long? {
-    val match = TIMESTAMP_REGEX.find(raw.trim()) ?: return null
-    val (datePart, offsetPart) = match.destructured
-    return try {
-        val sdf = SimpleDateFormat("yyyyMMddHHmmss", Locale.US)
-        sdf.timeZone = TimeZone.getTimeZone(if (offsetPart.isNotBlank()) "GMT$offsetPart" else "UTC")
-        sdf.parse(datePart)?.time
-    } catch (_: Exception) {
-        null
+//
+// Разбор вручную, без SimpleDateFormat/TimeZone: раньше на КАЖДОЕ время (две штуки на программу, десятки тысяч
+// программ) создавались SimpleDateFormat и TimeZone — секунды лишней работы и мусор в памяти на слабой приставке.
+internal fun parseXmltvTimestamp(raw: String): Long? {
+    val s = raw.trim()
+    if (s.length < 14) return null
+    for (i in 0 until 14) if (s[i] !in '0'..'9') return null
+    fun two(i: Int) = (s[i] - '0') * 10 + (s[i + 1] - '0')
+    val year = (s[0] - '0') * 1000 + (s[1] - '0') * 100 + (s[2] - '0') * 10 + (s[3] - '0')
+    val month = two(4); val day = two(6); val hour = two(8); val minute = two(10); val second = two(12)
+    if (month !in 1..12 || day !in 1..31 || hour > 23 || minute > 59 || second > 59) return null
+    var offsetSeconds = 0L
+    var i = 14
+    while (i < s.length && s[i].isWhitespace()) i++
+    if (i < s.length) {
+        if (s.length - i != 5) return null
+        val sign = when (s[i]) { '+' -> 1L; '-' -> -1L; else -> return null }
+        for (k in i + 1 until i + 5) if (s[k] !in '0'..'9') return null
+        val oh = (s[i + 1] - '0') * 10 + (s[i + 2] - '0')
+        val om = (s[i + 3] - '0') * 10 + (s[i + 4] - '0')
+        offsetSeconds = sign * (oh * 3600L + om * 60L)
     }
+    val epochSeconds = daysFromCivil(year, month, day) * 86_400L + hour * 3_600L + minute * 60L + second - offsetSeconds
+    return epochSeconds * 1000L
+}
+
+/** Число суток от 1970-01-01 до даты по григорианскому календарю (алгоритм Говарда Хиннанта). */
+private fun daysFromCivil(year: Int, month: Int, day: Int): Long {
+    val y = if (month <= 2) year - 1 else year
+    val era = (if (y >= 0) y else y - 399) / 400
+    val yoe = y - era * 400
+    val doy = (153 * (month + (if (month > 2) -3 else 9)) + 2) / 5 + day - 1
+    val doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era.toLong() * 146_097L + doe - 719_468L
 }
 
 /**
@@ -148,8 +167,9 @@ private class XmltvHandler(
                 skipProgramme = accept != null && channel.let { id ->
                     id == null || !acceptCache.getOrPut(id) { accept.invoke(id) }
                 }
-                startMillis = attributes.getValue("start")?.let(::parseXmltvTimestamp)
-                endMillis = attributes.getValue("stop")?.let(::parseXmltvTimestamp)
+                // Время чужих каналов не разбираем вовсе — программа всё равно отбрасывается.
+                startMillis = if (skipProgramme) null else attributes.getValue("start")?.let(::parseXmltvTimestamp)
+                endMillis = if (skipProgramme) null else attributes.getValue("stop")?.let(::parseXmltvTimestamp)
                 title = null; description = null; category = null
             }
             // Берём только ПЕРВЫЙ <title>/<desc>/<category> — реальные

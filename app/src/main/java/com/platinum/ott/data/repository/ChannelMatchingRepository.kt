@@ -33,7 +33,9 @@ data class RawChannelCandidate(
     val catchupTemplate: String? = null,
     // PROMPT_EPG.md, подзадача 6 — см. ChannelEntity.sortOrder (тот же
     // номер, до превращения кандидата в канал).
-    val channelNumber: Int? = null
+    val channelNumber: Int? = null,
+    // tvg-language из плейлиста («Russian», «English;Russian») — признак русскоязычного канала, если источник его даёт.
+    val language: String? = null
 )
 
 /**
@@ -119,7 +121,9 @@ class ChannelMatchingRepository(
     suspend fun matchAndStore(
         sourceId: String,
         candidates: List<RawChannelCandidate>,
-        mergeDuplicates: Boolean = true
+        mergeDuplicates: Boolean = true,
+        // Источник «доверенный» (русскоязычный): все его каналы автоскрытие нерусских не трогает (см. OpenSources).
+        trustAll: Boolean = false
     ): List<ChannelStreamEntity> {
         if (candidates.isEmpty()) return emptyList()
         return withContext(Dispatchers.IO) {
@@ -151,6 +155,11 @@ class ChannelMatchingRepository(
             val newStreams = ArrayList<ChannelStreamEntity>(candidates.size)
             val remap = LinkedHashMap<String, String>()
             val usedChannelIds = HashSet<String>()
+            // Новые каналы, которые сразу скрыты автоскрытием (нерусские), получают номера ПОСЛЕ остальных:
+            // иначе у нужных каналов были бы «дырявые» номера вроде 4521 и 7003 среди тысяч скрытых.
+            val deferredNumbering = ArrayList<Int>()
+            // Русскоязычные каналы (из доверенного источника или с tvg-language «Russian») — не скрываются как «чужие».
+            val trustedIds = ArrayList<String>()
 
             for ((key, indices) in groups) {
                 // Лучший по умолчанию вариант — первым (HD, затем FHD, …; при равенстве — как в плейлисте).
@@ -176,6 +185,9 @@ class ChannelMatchingRepository(
                     usedChannelIds.add(channelId)
                 }
 
+                val isTrusted = trustAll || members.any { ChannelClassifier.isRussianLanguageTag(candidates[it].language) }
+                if (isTrusted) trustedIds.add(channelId)
+
                 val categories = members.map { candidates[it].category }
                 val computedCategory = ChannelCategorizer.categoryFor(categories, leadInfo, knownCategories)
                 val logo = members.firstNotNullOfOrNull { cleanChannelLogo(candidates[it].logo) }
@@ -184,7 +196,9 @@ class ChannelMatchingRepository(
 
                 val existing = existingById[channelId]
                 if (existing == null) {
-                    maxOrder += 1
+                    val finalCategory = computedCategory ?: leadCandidate.category
+                    val deferNumber = number == null && !isTrusted && policy?.isAutoHidden(channelId, displayName, finalCategory) == true
+                    if (deferNumber) deferredNumbering.add(channelsOut.size) else maxOrder += 1
                     channelsOut.add(
                         ChannelEntity(
                             id = channelId,
@@ -195,7 +209,7 @@ class ChannelMatchingRepository(
                             isSubscribed = true,
                             // PROMPT_EPG.md, подзадача 6 — явный tvg-chno/num, если источник его дал; иначе
                             // следующий свободный номер. Присваивается ОДИН РАЗ при первом появлении канала.
-                            sortOrder = number ?: maxOrder
+                            sortOrder = number ?: (if (deferNumber) 0 else maxOrder)
                         )
                     )
                 } else {
@@ -245,6 +259,13 @@ class ChannelMatchingRepository(
                         )
                     )
                 }
+            }
+
+            if (trustedIds.isNotEmpty()) policy?.trusted?.addAll(trustedIds)
+
+            for (i in deferredNumbering) {
+                maxOrder += 1
+                channelsOut[i] = channelsOut[i].copy(sortOrder = maxOrder)
             }
 
             hiddenStore?.let { store ->

@@ -269,7 +269,11 @@ fun PhonePlayerScreen(
         AndroidView(
             factory = { ctx ->
                 android.view.LayoutInflater.from(ctx)
-                    .inflate(com.platinum.ott.R.layout.player_view_texture, null) as PlayerView
+                    .inflate(
+                        if (com.platinum.ott.core.PlaybackPrefs.videoOutput == com.platinum.ott.core.PlaybackPrefs.VideoOutput.SURFACE)
+                            com.platinum.ott.R.layout.player_view_surface else com.platinum.ott.R.layout.player_view_texture,
+                        null
+                    ) as PlayerView
             },
             update = { it.player = viewModel.exoPlayer; it.keepScreenOn = true; applySubtitleStyle(it, subtitleStyle) },
             modifier = Modifier.fillMaxSize()

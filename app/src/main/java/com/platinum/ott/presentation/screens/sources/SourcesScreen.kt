@@ -65,6 +65,8 @@ fun SourcesScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val refreshingIds by viewModel.refreshingIds.collectAsStateWithLifecycle()
+    val openStatus by viewModel.openStatus.collectAsStateWithLifecycle()
+    val openBusy by viewModel.openBusy.collectAsStateWithLifecycle()
     var renameTarget by remember { mutableStateOf<SourceUiItem?>(null) }
     var deleteTarget by remember { mutableStateOf<SourceUiItem?>(null) }
     val context = LocalContext.current
@@ -107,7 +109,7 @@ fun SourcesScreen(
 
         // Веб-архив — каталог, а не плейлист каналов: на вкладке «Каналы» его карточки нет.
         val showWeb = filter != SourceFilter.CHANNELS
-        if (sources.isEmpty() && !showWeb) {
+        if (sources.isEmpty() && !showWeb && filter == SourceFilter.CATALOG) {
             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                 Text("Пока нет ни одного источника", color = ZenithOnSurface.copy(alpha = 0.6f))
             }
@@ -118,6 +120,9 @@ fun SourcesScreen(
             ) {
                 if (showWeb) item(key = "web_catalog") { WebCatalogSourceCard(onOpenSettings = onOpenWebCatalog) }
                 if (showWeb) item(key = "web_catalogs") { WebCatalogsEntryCard(onOpen = onOpenWebCatalogs) }
+                if (filter != SourceFilter.CATALOG) item(key = "open_sources") {
+                    OpenSourcesCard(status = openStatus, busy = openBusy, onAdd = { viewModel.addOpenRussianSources() })
+                }
                 if (sources.isEmpty()) item(key = "no_sources") {
                     Text("Своих источников пока нет — добавьте плейлист или Xtream.", color = ZenithOnSurface.copy(alpha = 0.6f), modifier = Modifier.padding(ZenithDimens.paddingM))
                 }
@@ -160,6 +165,26 @@ fun SourcesScreen(
             onConfirm = { viewModel.delete(target.id); deleteTarget = null },
             onDismiss = { deleteTarget = null }
         )
+    }
+}
+
+/** Карточка «Открытые русскоязычные источники»: одной кнопкой подключает iptv-org (русский язык, Россия, Казахстан). */
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun OpenSourcesCard(status: String?, busy: Boolean, onAdd: () -> Unit) {
+    Box(Modifier.fillMaxWidth().clip(ZenithShapeMedium).background(ZenithSurface)) {
+        Row(Modifier.padding(ZenithDimens.paddingM).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Открытые русскоязычные источники", style = MaterialTheme.typography.titleMedium, color = ZenithOnSurface)
+                Text(
+                    status ?: "iptv-org: русский язык (все страны), Россия, Казахстан • каналы из них не скрываются автоскрытием",
+                    style = MaterialTheme.typography.bodySmall, color = ZenithOnSurface.copy(alpha = 0.5f)
+                )
+            }
+            Button(scale = ButtonDefaults.scale(focusedScale = 1f), onClick = onAdd, enabled = !busy) {
+                Text(if (busy) "Загрузка…" else "Подключить")
+            }
+        }
     }
 }
 

@@ -1,5 +1,10 @@
 package com.platinum.ott.navigation
 
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -57,7 +62,16 @@ import com.platinum.ott.presentation.screens.feed.FeedCategoryScreen
 
 @Composable
 fun ZenithNavHost(startDestination: String, isTV: Boolean, modifier: Modifier = Modifier, navController: NavHostController = rememberNavController()) {
-    NavHost(navController = navController, startDestination = startDestination, modifier = modifier) {
+    // На ТВ экраны меняются мгновенно: стандартное затухание 700 мс держит в композиции ОБА экрана сразу, и на
+    // слабой приставке («Xiaomi TV Stick») переходы — между списком каналов и плеером, между разделами — выглядят
+    // как тормоза. На телефоне — прежнее поведение (то же затухание, что было по умолчанию).
+    NavHost(
+        navController = navController, startDestination = startDestination, modifier = modifier,
+        enterTransition = { if (isTV) EnterTransition.None else fadeIn(animationSpec = tween(700)) },
+        exitTransition = { if (isTV) ExitTransition.None else fadeOut(animationSpec = tween(700)) },
+        popEnterTransition = { if (isTV) EnterTransition.None else fadeIn(animationSpec = tween(700)) },
+        popExitTransition = { if (isTV) ExitTransition.None else fadeOut(animationSpec = tween(700)) }
+    ) {
         // Заменяет прежний "setup" (одноразовая настройка одного источника,
         // тупиковый route без нормальной навигации) — PROMPT_SOURCES_SCREEN.md.
         // "sources" достижим из Настроек в любой момент, не только при
@@ -107,6 +121,17 @@ fun ZenithNavHost(startDestination: String, isTV: Boolean, modifier: Modifier = 
                 else PhoneSourceHomeSettingsScreen(navController)
             }
         }
+        // «Настройки → Обслуживание → Журнал ошибок»: сбои плеера/сети/аварии, читаются прямо на экране.
+        composable("error_log") {
+            TvMenu(isTV, navController) {
+                if (isTV) com.platinum.ott.presentation.screens.logs.ErrorLogScreen(onBack = { navController.popBackStack() })
+                else com.platinum.ott.presentation.phone.screens.PhoneErrorLogScreen(navController)
+            }
+        }
+        // «Настройки → Воспроизведение → Назначение кнопок» (только ТВ).
+        composable("remote_keys") {
+            TvMenu(isTV, navController) { com.platinum.ott.presentation.screens.settings.RemoteKeysScreen() }
+        }
         // «Настройки → Телепрограмма (EPG)»: статус загрузки, журнал, «Обновить сейчас».
         composable("epg_settings") {
             TvMenu(isTV, navController) { if (isTV) EpgSettingsScreen() else PhoneEpgSettingsScreen(navController) }
@@ -139,7 +164,9 @@ fun ZenithNavHost(startDestination: String, isTV: Boolean, modifier: Modifier = 
                 navArgument("edit") { type = NavType.BoolType; defaultValue = false }
             )
         ) { entry ->
-            if (isTV) TvWithSidebar(navController) {
+            // Одна боковая панель: меню разделов НЕ занимает места рядом с панелями каналов (категории/сведения),
+            // а появляется поверх по «Влево» от самой левой панели — иначе две панели конкурировали за «Влево/Назад».
+            if (isTV) TvSidebarOverlay(navController) {
                 ChannelsHubScreen(
                     initialTab = "watch",
                     initialEdit = entry.arguments?.getBoolean("edit") ?: false,
@@ -295,7 +322,7 @@ fun ZenithNavHost(startDestination: String, isTV: Boolean, modifier: Modifier = 
             if (isTV) PlayerScreen(movieId = id, preferredVariantUrl = variantUrl, catchupStartMillis = catchupStart, catchupEndMillis = catchupEnd, onBackPressed = { navController.popBackStack() })
             else PhonePlayerScreen(id, navController, preferredVariantUrl = variantUrl, catchupStartMillis = catchupStart, catchupEndMillis = catchupEnd)
         }
-        composable("settings") { if (isTV) SettingsScreen(navController = navController, onCacheManagementClick = { navController.navigate("cache_management") }, onForceOtaUpdateClick = {}, onPluginsClick = { navController.navigate("plugins") }, onSyncClick = { navController.navigate("sync_pairing") }, onSourcesClick = { navController.navigate("sources") }, onEpgClick = { navController.navigate("epg_settings") }) else PhoneSettingsScreen(navController) }
+        composable("settings") { if (isTV) SettingsScreen(navController = navController, onCacheManagementClick = { navController.navigate("cache_management") }, onForceOtaUpdateClick = {}, onPluginsClick = { navController.navigate("plugins") }, onSyncClick = { navController.navigate("sync_pairing") }, onSourcesClick = { navController.navigate("sources") }, onEpgClick = { navController.navigate("epg_settings") }, onErrorLogClick = { navController.navigate("error_log") }, onRemoteKeysClick = { navController.navigate("remote_keys") }) else PhoneSettingsScreen(navController) }
         // PROMPT_CACHE_MANAGEMENT.md — заменяет прежнюю единственную кнопку
         // "Очистить кэш" на TV (её вообще не было на телефоне). Один и тот
         // же CacheManagementViewModel под обеими версиями UI.

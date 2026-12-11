@@ -41,13 +41,15 @@ import com.platinum.ott.data.local.entity.PlaylistMovieEntity
 data class ParsedEntry(
     val entity: PlaylistMovieEntity,
     val durationSec: Int?,
-    val rawGroup: String?
+    val rawGroup: String?,
+    // tvg-language из #EXTINF («Russian», «Russian;English»), если источник его указывает; в БД не хранится.
+    val language: String? = null
 )
 
 object M3uPlaylistParser {
     private val DURATION_REGEX = Regex("^#EXTINF:\\s*(-?\\d+(?:\\.\\d+)?)")
     private val YEAR_REGEX = Regex("\\((\\d{4})\\)")
-    private val ATTR_REGEX = Regex("(tvg-id|tvg-logo|group-title|catchup|catchup-days|catchup-source|tvg-chno)=\"([^\"]*)\"")
+    private val ATTR_REGEX = Regex("(tvg-id|tvg-logo|group-title|catchup|catchup-days|catchup-source|tvg-chno|tvg-language)=\"([^\"]*)\"")
     // Логотип: в «живых» плейлистах встречаются tvg-logo='..' (одинарные кавычки), tvg-logo=http://.. (без кавычек)
     // и просто logo="..". ATTR_REGEX знает только двойные кавычки, поэтому такие логотипы терялись.
     private val LOGO_REGEX = Regex("(?<![\\w-])(?:tvg-logo|logo)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\",]+))", RegexOption.IGNORE_CASE)
@@ -74,12 +76,32 @@ object M3uPlaylistParser {
 
     fun parse(raw: String): List<PlaylistMovieEntity> = parseEntries(raw).map { it.entity }
 
-    fun parseEntries(raw: String): List<ParsedEntry> {
-        val lines = raw.lines()
+    /** Тот же id для того же ключа; другой ключ с тем же хэшем получает суффикс «_1», «_2»… */
+    private fun uniqueId(base: String, key: String, owners: HashMap<String, String>): String {
+        var id = base
+        var n = 0
+        while (true) {
+            val owner = owners[id]
+            if (owner == null) { owners[id] = key; return id }
+            if (owner == key) return id
+            n++
+            id = base + "_" + n
+        }
+    }
+
+    fun parseEntries(raw: String): List<ParsedEntry> = parseEntries(java.io.StringReader(raw))
+
+    /** Потоковый разбор файла построчно: большой плейлист (десятки МБ) не держится в памяти строкой и списком строк. */
+    fun parseEntries(file: java.io.File): List<ParsedEntry> = file.bufferedReader().use { parseEntries(it) }
+
+    fun parseEntries(input: java.io.Reader): List<ParsedEntry> {
+        val reader = input as? java.io.BufferedReader ?: java.io.BufferedReader(input, 64 * 1024)
         val result = mutableListOf<ParsedEntry>()
-        var i = 0
-        while (i < lines.size) {
-            val line = lines[i].trim()
+        // id записи — 32-битный хэш ключа; на десятках тысяч записей случайные совпадения неизбежны, а REPLACE молча
+        // затирал бы одну запись другой. Запись с тем же ключом (дубль плейлиста) по-прежнему получает тот же id.
+        val idOwners = HashMap<String, String>()
+        while (true) {
+            val line = (reader.readLine() ?: break).trim()
             if (line.startsWith("#EXTINF")) {
                 val attrs = ATTR_REGEX.findAll(line).associate { it.groupValues[1] to it.groupValues[2] }
                 val title = line.substringAfterLast(",", "").trim().ifBlank { "Без названия" }
@@ -125,18 +147,22 @@ object M3uPlaylistParser {
                 // собираем первые, пропускаем вторые, пока не дойдём до URL.
                 var userAgent: String? = null
                 var referrer: String? = null
-                var j = i + 1
-                while (j < lines.size && (lines[j].isBlank() || lines[j].trim().startsWith("#"))) {
-                    val trimmed = lines[j].trim()
-                    val vlcMatch = VLCOPT_REGEX.find(trimmed)
-                    if (vlcMatch != null) {
-                        val (key, value) = vlcMatch.destructured
-                        if (key.equals("http-user-agent", ignoreCase = true)) userAgent = value.trim()
-                        if (key.equals("http-referrer", ignoreCase = true)) referrer = value.trim()
+                var url: String? = null
+                while (true) {
+                    val next = reader.readLine() ?: break
+                    val trimmed = next.trim()
+                    if (trimmed.isEmpty() || trimmed.startsWith("#")) {
+                        val vlcMatch = VLCOPT_REGEX.find(trimmed)
+                        if (vlcMatch != null) {
+                            val (key, value) = vlcMatch.destructured
+                            if (key.equals("http-user-agent", ignoreCase = true)) userAgent = value.trim()
+                            if (key.equals("http-referrer", ignoreCase = true)) referrer = value.trim()
+                        }
+                        continue
                     }
-                    j++
+                    url = trimmed
+                    break
                 }
-                val url = if (j < lines.size) lines[j].trim() else null
 
                 if (!url.isNullOrBlank()) {
                     val tvgId = attrs["tvg-id"]?.ifBlank { null }
@@ -148,8 +174,9 @@ object M3uPlaylistParser {
                     result.add(ParsedEntry(
                         durationSec = durationSec,
                         rawGroup = rawGroup,
+                        language = attrs["tvg-language"]?.ifBlank { null },
                         entity = PlaylistMovieEntity(
-                            id = "m3u_" + stableKey.hashCode().toUInt().toString(16),
+                            id = uniqueId("m3u_" + stableKey.hashCode().toUInt().toString(16), stableKey, idOwners),
                             title = title,
                             year = year,
                             poster = extractLogo(line),
@@ -168,9 +195,6 @@ object M3uPlaylistParser {
                         )
                     ))
                 }
-                i = j + 1
-            } else {
-                i++
             }
         }
         return result
@@ -189,6 +213,18 @@ object M3uPlaylistParser {
      * не тема этой подзадачи, если реально понадобится, это отдельное
      * расширение парсинга, не архитектурное решение.
      */
+    /** То же, для файла: читает только начало (шапка «#EXTM3U …» стоит в первых строках). */
+    fun parseEpgUrl(file: java.io.File): String? = file.bufferedReader().use { r ->
+        val head = StringBuilder()
+        var n = 0
+        while (n < 20) {
+            val l = r.readLine() ?: break
+            if (l.trim().startsWith("#EXTM3U")) { head.append(l); break }
+            n++
+        }
+        parseEpgUrl(head.toString())
+    }
+
     fun parseEpgUrl(raw: String): String? {
         val headerLine = raw.lineSequence().firstOrNull { it.trim().startsWith("#EXTM3U") } ?: return null
         // Несколько адресов через запятую — храним строкой как есть (в т.ч. из нескольких

@@ -44,7 +44,9 @@ data class ChannelNameInfo(
 object ChannelNameParts {
     private val QUALITY_WORDS = setOf("hd", "fhd", "uhd", "sd", "4k", "8k", "hdr", "hevc", "h265", "h264", "orig", "original")
     private val FPS_WORDS = setOf("50", "60")
-    private val RESOLUTION = Regex("\\d{3,4}p", RegexOption.IGNORE_CASE)
+    private val RESOLUTION = Regex("\\d{3,4}[pi]", RegexOption.IGNORE_CASE)
+    // Служебные пометки списков iptv-org: «не круглосуточный», «ограничен по региону» — к названию канала не относятся.
+    private val SERVICE_TAGS = Regex("\\[\\s*(?:not\\s*24\\s*/\\s*7|geo[- ]?blocked|geo[- ]?restricted)\\s*]", RegexOption.IGNORE_CASE)
     private val SHIFT = Regex("\\+\\d{1,2}(?![\\p{L}\\p{Nd}])")
     private val PARENS = Regex("\\(([^)]*)\\)")
     private val COUNTRY_SUFFIX = Regex("\\s([A-Z]{2})$")
@@ -78,8 +80,10 @@ object ChannelNameParts {
     /** Русское название страны по коду («DE» → «Германия») или null. */
     fun countryName(code: String?): String? = code?.let { COUNTRIES[it.uppercase()] }
 
+    private fun hasCyrillic(s: String): Boolean = s.any { it in 'а'..'я' || it in 'А'..'Я' || it == 'ё' || it == 'Ё' }
+
     fun parse(name: String): ChannelNameInfo {
-        val raw = name.trim()
+        val raw = SERVICE_TAGS.replace(name, " ").replace(WHITESPACE, " ").trim().ifEmpty { name.trim() }
         val kept = ArrayList<String>()
         var quality: String? = null
         var orig = false
@@ -92,9 +96,9 @@ object ChannelNameParts {
                 afterQuality = true
                 when (t) {
                     "4k", "uhd", "8k", "2160p" -> quality = "4K"
-                    "fhd", "1080p" -> if (quality != "4K") quality = "FHD"
+                    "fhd", "1080p", "1080i" -> if (quality != "4K") quality = "FHD"
                     "hd", "720p" -> if (quality == null) quality = "HD"
-                    "sd", "576p", "480p" -> if (quality == null) quality = "SD"
+                    "sd", "576p", "480p", "576i", "480i" -> if (quality == null) quality = "SD"
                     "orig", "original" -> orig = true
                     "hdr" -> hdr = true
                 }
@@ -116,6 +120,9 @@ object ChannelNameParts {
             if (p.length < 4 || pl in NOT_REGION || pl in QUALITY_WORDS || p.all { it.isDigit() || it == '+' || it == '-' }) continue
             // «(RU)», «(UA)» — это страна, а не регион.
             if (p.all { it in 'A'..'Z' } && p.length <= 3) continue
+            // Названия латиницей из мировых списков: «(Sweden)», «(United States)» — страна, а не регион канала.
+            // Прежнее поведение сохранено для названий с кириллицей («Россия 1 (Элиста)»).
+            if (!hasCyrillic(p) && !hasCyrillic(base)) continue
             region = p
             break
         }
