@@ -61,6 +61,7 @@ class SeriesUpdateWorker @AssistedInject constructor(
                 }
             }
             Result.success()
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e
         } catch (e: Exception) { com.platinum.ott.core.AppLog.e("Фон", "Проверка новых серий: сбой, повтор позже", e); Result.retry() }
     }
 

@@ -14,7 +14,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import com.platinum.ott.presentation.screens.logs.uniqueKeys
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
@@ -72,8 +73,9 @@ fun PhoneErrorLogScreen(navController: NavHostController, viewModel: ErrorLogVie
                 color = ZenithOnSurface.copy(alpha = 0.6f), modifier = Modifier.padding(12.dp)
             )
         } else {
+            val logKeys = remember(visible) { uniqueKeys(visible) { "${it.time}|${it.tag}|${it.message.hashCode()}" } }
             LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxSize()) {
-                items(visible, key = { "${it.time}|${it.tag}|${it.message.hashCode()}" }) { PhoneLogRow(it) }
+                itemsIndexed(visible, key = { i, _ -> logKeys[i] }) { _, entry -> PhoneLogRow(entry) }
                 item { Spacer(Modifier.height(24.dp)) }
             }
         }

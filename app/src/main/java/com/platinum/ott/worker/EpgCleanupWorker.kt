@@ -37,6 +37,8 @@ class EpgCleanupWorker @AssistedInject constructor(
     override suspend fun doWork(): Result = try {
         epgProgramRepository.cleanupOutsideWindow()
         Result.success()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e // отмена задачи — не сбой, в журнал не пишем
     } catch (e: Exception) {
         com.platinum.ott.core.AppLog.e("Фон", "Очистка EPG: сбой, повтор позже", e)
         Result.retry()

@@ -36,6 +36,8 @@ class ChannelHealthCheckWorker @AssistedInject constructor(
     override suspend fun doWork(): Result = try {
         checker.checkSubscribedChannels()
         Result.success()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e // отмена задачи — не сбой, в журнал не пишем
     } catch (e: Exception) {
         com.platinum.ott.core.AppLog.e("Фон", "Проверка каналов: сбой, повтор позже", e)
         Result.retry()

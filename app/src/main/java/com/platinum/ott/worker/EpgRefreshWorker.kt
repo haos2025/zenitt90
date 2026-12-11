@@ -30,6 +30,8 @@ class EpgRefreshWorker @AssistedInject constructor(
     override suspend fun doWork(): Result = try {
         sessionGraph.playlistSourceRepository.refreshEpgOnly()
         Result.success()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e // отмена задачи — не сбой, в журнал не пишем
     } catch (e: Exception) {
         com.platinum.ott.core.AppLog.e("Фон", "Обновление EPG: сбой, повтор позже", e)
         Result.retry()

@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -112,12 +112,15 @@ fun ErrorLogScreen(@Suppress("UNUSED_PARAMETER") onBack: () -> Unit, viewModel: 
                     color = ZenithOnSurface.copy(alpha = 0.6f), modifier = Modifier.padding(top = ZenithDimens.paddingM)
                 )
             } else {
+                val logKeys = remember(visible) { uniqueKeys(visible) { "${it.time}|${it.tag}|${it.message.hashCode()}" } }
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                     contentPadding = PaddingValues(vertical = 48.dp),
                     modifier = Modifier.fillMaxWidth().weight(1f)
                 ) {
-                    items(visible, key = { "${it.time}|${it.tag}|${it.message.hashCode()}" }) { entry -> LogRow(entry) }
+                    // Ключ обязан быть уникальным: несколько одинаковых записей за одну миллисекунду
+                    // (например, пачка «Проверка каналов: сбой») раньше валили приложение.
+                    itemsIndexed(visible, key = { i, _ -> logKeys[i] }) { _, entry -> LogRow(entry) }
                 }
             }
         }
@@ -178,5 +181,16 @@ private fun LogRow(entry: AppLog.Entry) {
                 )
             }
         }
+    }
+}
+
+/** Ключи для LazyColumn без повторов: к повторяющемуся ключу добавляется номер вхождения (#2, #3…). */
+internal fun <T> uniqueKeys(items: List<T>, base: (T) -> String): List<String> {
+    val seen = HashMap<String, Int>()
+    return items.map {
+        val b = base(it)
+        val n = (seen[b] ?: 0) + 1
+        seen[b] = n
+        if (n == 1) b else "$b#$n"
     }
 }
