@@ -34,7 +34,7 @@ class ChannelHealthCheckWorker @AssistedInject constructor(
     private val checker = sessionGraph.channelHealthChecker
 
     override suspend fun doWork(): Result = try {
-        checker.checkSubscribedChannels()
+        checker.checkSubscribedChannels(background = true)
         Result.success()
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e // отмена задачи — не сбой, в журнал не пишем

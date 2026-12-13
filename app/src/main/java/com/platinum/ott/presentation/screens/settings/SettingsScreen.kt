@@ -103,7 +103,16 @@ fun SettingsScreen(navController: NavHostController, onCacheManagementClick: () 
                 .fillMaxHeight()
                 .padding(start = ZenithDimens.paddingL, top = ZenithDimens.paddingXXL, end = ZenithDimens.tvOverscanPadding, bottom = ZenithDimens.paddingXL)
         ) {
-            Column(Modifier.width(260.dp).fillMaxHeight().verticalScroll(rememberScrollState())) {
+            Column(
+                Modifier
+                    .width(260.dp)
+                    .fillMaxHeight()
+                    // Вход в список разделов (из боковой панели или стрелкой «Влево» из страницы) — всегда на
+                    // текущий раздел, а не на ближайший по высоте: иначе раздел менялся сам собой.
+                    .focusProperties { enter = { categoryRequesters.getValue(category) } }
+                    .focusGroup()
+                    .verticalScroll(rememberScrollState())
+            ) {
                 Text("Настройки", style = MaterialTheme.typography.displaySmall, color = ZenithOnSurface)
                 Spacer(Modifier.height(ZenithDimens.paddingL))
                 SettingsCategory.entries.forEach { cat ->
@@ -208,6 +217,10 @@ private fun CategoryPage(
                 SettingsDivider()
                 // Готовые — вшитые в файл и внешние; «+ авто» — если их нет, субтитры создаются сами.
                 CycleSetting("Субтитры по умолчанию", if (!subsByDefault) "Выкл" else if (!subsAuto) "Готовые" else "Готовые + авто") { viewModel.cycleSubsMode() }
+                SettingsDivider()
+                // Тихие места подтягиваются, громкие прижимаются — каналы звучат примерно одинаково.
+                val volumeLevel by viewModel.volumeLevel.collectAsStateWithLifecycle()
+                CycleSetting("Выравнивание громкости каналов", com.platinum.ott.core.AudioLeveler.modeTitles[volumeLevel]) { viewModel.cycleVolumeLevel() }
             }
             Spacer(Modifier.height(ZenithDimens.paddingM))
             val videoOutput by viewModel.videoOutput.collectAsStateWithLifecycle()

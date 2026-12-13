@@ -80,7 +80,7 @@ class SourcesViewModel @Inject constructor(
                     r.added == 0 -> "Открытые источники уже подключены (${r.alreadyPresent}). Обновить их можно на карточках ниже."
                     r.failed == 0 -> "Подключено источников: ${r.added}, каналов: ${r.channels}. Автоскрытие эти каналы не трогает."
                     else -> "Подключено: ${r.added}, загрузилось: ${r.loaded}, каналов: ${r.channels}. Не загрузилось: ${r.failed} — проверьте интернет и нажмите «Обновить» на карточке источника."
-                }
+                } + (if (r.missing.isEmpty()) "" else " В открытых списках сейчас нет: ${r.missing.joinToString()} — добавьте их из своего плейлиста.")
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {

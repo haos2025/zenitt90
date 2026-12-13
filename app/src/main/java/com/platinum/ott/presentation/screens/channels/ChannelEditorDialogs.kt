@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -100,6 +101,12 @@ import com.platinum.ott.ui.theme.ZenithSurface
 // ---------------------------------------------------------------------------------------------
 
 /**
+ * Прозрачность фона окон-редакторов. В панели каналов поверх плеера её задаёт тот же параметр
+ * «Прозрачность панели каналов», что и у самого списка; вне панели — 1 (непрозрачно, как раньше).
+ */
+internal val LocalPanelSurfaceAlpha = compositionLocalOf { 1f }
+
+/**
  * Модальное окно для пульта. [content] наполняет сетку; ему передаётся [FocusRequester] «первого»
  * элемента — вешайте его на ячейку, где должен оказаться фокус при открытии.
  */
@@ -121,7 +128,7 @@ internal fun TvModal(
                 .widthIn(max = 780.dp)
                 .heightIn(max = 480.dp)
                 .clip(ZenithShapeLarge)
-                .background(ZenithSurface)
+                .background(ZenithSurface.copy(alpha = LocalPanelSurfaceAlpha.current))
                 .border(1.dp, ZenithOnSurface.copy(alpha = 0.12f), ZenithShapeLarge)
                 .padding(ZenithDimens.paddingL)
         ) {
@@ -458,7 +465,7 @@ internal fun TvSplitModal(
                 .widthIn(max = 880.dp)
                 .heightIn(max = 500.dp)
                 .clip(ZenithShapeLarge)
-                .background(ZenithSurface)
+                .background(ZenithSurface.copy(alpha = LocalPanelSurfaceAlpha.current))
                 .border(1.dp, ZenithOnSurface.copy(alpha = 0.12f), ZenithShapeLarge)
         ) {
             Column(
@@ -496,19 +503,42 @@ internal fun CategoryEditorDialog(
     total: Int,
     onToggleHidden: () -> Unit,
     onRename: () -> Unit,
-    onUp: () -> Unit,
-    onDown: () -> Unit,
+    onGrab: () -> Unit,
     onTop: () -> Unit,
     onBottom: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val canUp = position > 1
     val canDown = position in 1 until total
+    val accent = MaterialTheme.colorScheme.primary
     TvModal(
         title = name,
-        subtitle = "Каналов: $channelCount" + if (position > 0) " · позиция $position из $total" else "",
         onDismiss = onDismiss,
-        minCell = 230.dp
+        minCell = 230.dp,
+        header = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(56.dp).clip(ZenithShapeMedium).background(accent.copy(alpha = 0.18f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        name.trim().take(1).uppercase().ifEmpty { "?" },
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = accent
+                    )
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(name, style = MaterialTheme.typography.headlineSmall, color = ZenithOnSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        "Каналов: $channelCount" + (if (position > 0) " · место $position из $total" else "") + (if (isHidden) " · скрыта" else ""),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = ZenithOnSurfaceVariant
+                    )
+                }
+            }
+        }
     ) { first ->
         sectionTitle("Категория")
         item {
@@ -521,9 +551,16 @@ internal fun CategoryEditorDialog(
             )
         }
         item { TvActionCell("Переименовать…", onClick = onRename, icon = Icons.Default.Edit, hint = "Если имя уже есть — категории сольются") }
-        sectionTitle("Порядок категорий (окно закроется — категорию видно в списке, дальше ↑↓, OK — оставить)")
-        item { TvActionCell("Выше на 1", onClick = onUp, icon = Icons.Default.KeyboardArrowUp, enabled = canUp) }
-        item { TvActionCell("Ниже на 1", onClick = onDown, icon = Icons.Default.KeyboardArrowDown, enabled = canDown) }
+        sectionTitle("Порядок категорий")
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            TvActionCell(
+                "Переместить стрелками",
+                onClick = onGrab,
+                icon = Icons.Default.SwapVert,
+                hint = "Окно закроется: ↑↓ — двигать, OK — оставить, «Назад» — отмена",
+                enabled = total > 1
+            )
+        }
         item { TvActionCell("В начало", onClick = onTop, icon = Icons.Default.VerticalAlignTop, enabled = canUp) }
         item { TvActionCell("В конец", onClick = onBottom, icon = Icons.Default.VerticalAlignBottom, enabled = canDown) }
         item(span = { GridItemSpan(maxLineSpan) }) { TvActionCell("Готово", onClick = onDismiss, icon = Icons.Default.Check) }

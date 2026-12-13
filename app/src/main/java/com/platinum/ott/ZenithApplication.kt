@@ -75,6 +75,11 @@ class ZenithApplication : Application(), ImageLoaderFactory, Configuration.Provi
             SeriesUpdateWorker.enqueue(this@ZenithApplication)
             ChannelHealthCheckWorker.enqueue(this@ZenithApplication)
             EpgCleanupWorker.enqueue(this@ZenithApplication)
+            // Размеры базы и папок — одной пачкой в журнал («Настройки → Журнал ошибок», тег «База»): видно, что именно растёт.
+            runCatching {
+                com.platinum.ott.data.local.ZenithDatabase.getInstance(this@ZenithApplication)
+                    .diagnosticReport(this@ZenithApplication).forEach { com.platinum.ott.core.AppLog.i("База", it) }
+            }
             com.platinum.ott.worker.EpgRefreshWorker.enqueue(this@ZenithApplication)
             // Автосинхронизация через сервер (работает, только если устройство уже зарегистрировано
             // и она не выключена — см. AutoSyncWorker). Подписку на таблицы делаем вне главного потока.
@@ -152,8 +157,7 @@ class ZenithApplication : Application(), ImageLoaderFactory, Configuration.Provi
     }
 
     // Краш-логи лежат во внутренней памяти (filesDir/crash_logs) — без компьютера их не достать.
-    // При запуске копируем самый свежий ещё не показанный отчёт в буфер обмена, чтобы его можно
-    // было вставить в чат. Java-обработчик не видит native-падения и убийства по памяти — для них
+    // При запуске записываем самый свежий ещё не показанный отчёт в журнал приложения (в буфер обмена не копируем). Java-обработчик не видит native-падения и убийства по памяти — для них
     // берём причину последнего завершения процесса (Android 11+).
     // Номера причин ApplicationExitInfo: 2 SIGNALED, 3 LOW_MEMORY, 4 CRASH, 5 CRASH_NATIVE,
     // 6 ANR, 7 INITIALIZATION_FAILURE.
@@ -204,11 +208,9 @@ class ZenithApplication : Application(), ImageLoaderFactory, Configuration.Provi
             }
             if (sb.isEmpty()) return
             prefs.edit().putLong("last_reported", newest).apply()
-            val cm = getSystemService(android.content.ClipboardManager::class.java)
-            cm.setPrimaryClip(android.content.ClipData.newPlainText("Zenith crash", sb.toString()))
-            android.os.Handler(mainLooper).post {
-                android.widget.Toast.makeText(this, "Отчёт об аварии скопирован в буфер обмена", android.widget.Toast.LENGTH_LONG).show()
-            }
+            // Буфер обмена не трогаем (на ТВ он не нужен и мешал): отчёт остаётся в журнале приложения
+            // («Настройки → Журнал ошибок»), а при желании его можно скопировать там кнопкой вручную.
+            com.platinum.ott.core.AppLog.w("Система", "Отчёт о прошлой аварии:\n" + sb.toString().trim().take(3500))
         } catch (_: Exception) {}
     }
 

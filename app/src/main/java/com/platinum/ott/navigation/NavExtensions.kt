@@ -29,3 +29,18 @@ fun NavHostController.navigateToTab(route: String) {
         restoreState = true
     }
 }
+
+// Цепочка карточек «фильм → актёр → другой фильм → …»: каждый шаг — отдельный экран в стеке, и «Назад» приходилось
+// нажимать столько же раз. Теперь в цепочке не больше [maxChain] карточек подряд: на следующем шаге вся цепочка
+// сворачивается, и «Назад» выходит на экран, с которого её начали.
+private val CONTENT_ROUTES = setOf("detail/{movieId}", "tmdb/{kind}/{tmdbId}", "person/{personId}", "series/{seriesId}")
+
+fun NavHostController.navigateContent(route: String, maxChain: Int = 3) {
+    val entries = currentBackStack.value.filter { it.destination !is androidx.navigation.NavGraph }
+    var chain = 0
+    for (e in entries.asReversed()) { if (e.destination.route in CONTENT_ROUTES) chain++ else break }
+    val preChain = entries.getOrNull(entries.size - chain - 1)
+    navigate(route) {
+        if (chain >= maxChain && preChain != null) popUpTo(preChain.destination.id) { inclusive = false }
+    }
+}

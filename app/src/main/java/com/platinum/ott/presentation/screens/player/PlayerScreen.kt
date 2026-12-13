@@ -148,6 +148,8 @@ fun PlayerScreen(
     // этот — результат уже СОСТОЯВШЕГОСЯ переключения (стрелками или по
     // номеру), с названием канала и текущей программой из EPG.
     val zapBannerInfo by viewModel.zapBanner.collectAsStateWithLifecycle()
+    // Информационная плашка: буферизация, повтор, переключение источника.
+    val statusInfo by viewModel.status.collectAsStateWithLifecycle()
     // Плашка «Следующая серия через N с» (после конца серии): OK — смотреть сразу, Назад — отмена.
     val autoNext by viewModel.autoNext.collectAsStateWithLifecycle()
     val audioIssue by viewModel.audioIssue.collectAsStateWithLifecycle()
@@ -827,6 +829,33 @@ fun PlayerScreen(
                 )
                 Spacer(Modifier.height(ZenithDimens.paddingS))
                 Text("OK — смотреть сразу · Назад — отмена", style = MaterialTheme.typography.bodySmall, color = ZenithOnSurface.copy(alpha = 0.6f))
+            }
+        }
+        // Информационная плашка статуса потока (справа сверху, чтобы не пересекаться с баннером переключения слева).
+        AnimatedVisibility(
+            visible = statusInfo != null,
+            enter = fadeIn(animationSpec = tween(ZenithDurationMedium, easing = ZenithEasingStandard)),
+            exit = fadeOut(animationSpec = tween(ZenithDurationMedium, easing = ZenithEasingStandard)),
+            modifier = Modifier.align(Alignment.TopEnd)
+        ) {
+            statusInfo?.let { st ->
+                val dotColor = when (st.kind) {
+                    PlayerStatusKind.ERROR -> MaterialTheme.colorScheme.error
+                    PlayerStatusKind.WARN -> androidx.compose.ui.graphics.Color(0xFFFFB74D)
+                    PlayerStatusKind.INFO -> MaterialTheme.colorScheme.primary
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .padding(top = ZenithDimens.paddingL, start = ZenithDimens.paddingL, end = ZenithDimens.paddingL)
+                        .clip(ZenithShapeMedium)
+                        .background(ZenithSurface.copy(alpha = 0.92f))
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                ) {
+                    Box(Modifier.size(10.dp).clip(androidx.compose.foundation.shape.CircleShape).background(dotColor))
+                    Spacer(Modifier.width(10.dp))
+                    Text(st.text, style = MaterialTheme.typography.bodyLarge, color = ZenithOnSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
         // РЕДИЗАЙН (заппинг) — сам баннер переключения, с логотипом/номером,

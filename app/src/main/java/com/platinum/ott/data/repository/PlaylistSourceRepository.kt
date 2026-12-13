@@ -227,7 +227,7 @@ class PlaylistSourceRepository(
     }
 
     /** Итог подключения открытых источников: сколько добавлено, сколько уже было, сколько загрузилось и каналов всего. */
-    data class OpenSourcesResult(val added: Int, val alreadyPresent: Int, val loaded: Int, val failed: Int, val channels: Int)
+    data class OpenSourcesResult(val added: Int, val alreadyPresent: Int, val loaded: Int, val failed: Int, val channels: Int, val missing: List<String> = emptyList())
 
     /**
      * Подключает открытые русскоязычные источники (см. [com.platinum.ott.data.playlist.OpenSources]) как обычные
@@ -259,7 +259,62 @@ class PlaylistSourceRepository(
             }
         }
         com.platinum.ott.core.AppLog.i("sources", "Открытые источники: добавлено ${added.size}, уже было $present, загружено $loaded, ошибок $failed, каналов $channels")
-        return OpenSourcesResult(added.size, present, loaded, failed, channels)
+        // Обязательные каналы (Россия 1, Рен ТВ): если их ещё нет в списке — ищем во всех известных открытых списках.
+        onProgress("Ищу обязательные каналы (Россия 1, Рен ТВ)…")
+        val missing = runCatching { ensureMustHaveChannels(force = true) }.getOrDefault(com.platinum.ott.data.playlist.OpenSources.MUST_HAVE)
+        if (missing.isNotEmpty()) com.platinum.ott.core.AppLog.w("sources", "Обязательные каналы не найдены ни в одном открытом списке: ${missing.joinToString()}")
+        return OpenSourcesResult(added.size, present, loaded, failed, channels, missing)
+    }
+
+    private val mustHavePrefs by lazy { appContext.getSharedPreferences("zenith_musthave", android.content.Context.MODE_PRIVATE) }
+
+    /**
+     * Обязательные каналы (Россия 1, Рен ТВ). Если их нет в списке (или раньше уже собирался отдельный источник —
+     * тогда он обновляется), ищет их во ВСЕХ известных открытых списках ([com.platinum.ott.data.playlist.MustHaveFinder.CANDIDATE_LISTS]),
+     * собирает найденные потоки в небольшой источник «Открытые: обязательные каналы» и подключает/обновляет его.
+     * Ничего не удаляет и не скрывает. Возвращает названия, которые так и не нашлись. Без [force] — не чаще раза в 12 часов.
+     */
+    suspend fun ensureMustHaveChannels(force: Boolean = false): List<String> = withContext(Dispatchers.IO) {
+        val finder = com.platinum.ott.data.playlist.MustHaveFinder
+        val existingKeys = channelMatchingRepository.allChannels().map { finder.key(it.canonicalName) }.toSet()
+        val ownSource = sourceDao.getAll().firstOrNull { it.label == com.platinum.ott.data.playlist.OpenSources.MUST_HAVE_LABEL }
+        val missing = finder.TARGETS.filter { t -> t.keys.none { it in existingKeys } }
+        // Все на месте и отдельного источника нет — делать нечего. Источник есть — раз в сутки обновляем его ссылки.
+        if (missing.isEmpty() && ownSource == null) return@withContext emptyList()
+        val last = mustHavePrefs.getLong("last", 0L)
+        val interval = if (missing.isEmpty()) 24L * 3_600_000L else 12L * 3_600_000L
+        if (!force && System.currentTimeMillis() - last < interval) return@withContext missing.map { it.title }
+        val wanted = if (ownSource != null) finder.TARGETS else missing
+        val left = wanted.associate { it.title to finder.PER_CHANNEL_LIMIT }.toMutableMap()
+        val hits = ArrayList<com.platinum.ott.data.playlist.MustHaveFinder.Hit>()
+        for (url in finder.CANDIDATE_LISTS) {
+            if (left.values.all { it <= 0 }) break
+            val raw: String? = try {
+                client.newCall(Request.Builder().url(url).build()).execute().use { resp -> if (resp.isSuccessful) resp.body?.string() else null }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                com.platinum.ott.core.AppLog.w("sources", "Обязательные каналы: список не открылся (${e.javaClass.simpleName})")
+                null
+            }
+            val body = raw ?: continue
+            // Для каналов, которых не ждём, лимит нулевой — они пропускаются.
+            val limit = finder.TARGETS.associate { it.title to (left[it.title] ?: 0) }.toMutableMap()
+            val found = finder.scan(body, limit)
+            hits += found
+            limit.forEach { (k, v) -> if (k in left) left[k] = v }
+        }
+        mustHavePrefs.edit().putLong("last", System.currentTimeMillis()).apply()
+        val foundTitles = hits.map { it.target.title }.toSet()
+        val stillMissing = missing.map { it.title }.filter { it !in foundTitles }
+        if (hits.isEmpty()) return@withContext stillMissing
+        val content = finder.buildM3u(hits)
+        if (ownSource != null) {
+            reimportFile(ownSource.id, content)
+        } else {
+            val src = addM3uFileSource(com.platinum.ott.data.playlist.OpenSources.MUST_HAVE_LABEL, content, isLiveChannels = true)
+            refresh(src.id, forceRefresh = true)
+        }
+        com.platinum.ott.core.AppLog.i("sources", "Обязательные каналы: найдено потоков ${hits.size} (${foundTitles.joinToString()})")
+        stillMissing
     }
 
     /** См. заголовок класса — снапшот копируется один раз при добавлении. */
@@ -338,6 +393,8 @@ class PlaylistSourceRepository(
         coroutineScope {
             sourceDao.getEnabled().map { source -> async { refresh(source.id, forceRefresh = false) } }.awaitAll()
         }
+        // После обновления источников — тихо проверяем обязательные каналы (Россия 1, Рен ТВ).
+        try { ensureMustHaveChannels() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { }
     }
 
     // Фоновая работа репозитория: EPG и «тихое» обновление источников, у которых уже есть кэш.
@@ -486,6 +543,8 @@ class PlaylistSourceRepository(
                     val liveStreams = XtreamVodClient.fetchLiveStreams(client, host, user, pass)
                     _refreshProgress.value = "Сохраняю каналы: ${liveStreams.size}"
                     val storedStreams = channelMatchingRepository.matchAndStore(sourceId, liveStreams.map { it.toRawChannelCandidate() })
+                    // Как и у M3U: каналы, у которых не осталось ни одного потока, убираем (иначе копятся вместе с их программой).
+                    if (storedStreams.isNotEmpty()) channelMatchingRepository.cleanOrphans()
                     lastSplits[sourceId] = SourceSplit(liveStreams.size, vodItems.size)
 
                     // ФИКС (аудит): xmltv.php есть не у каждой Xtream-панели —
@@ -554,7 +613,8 @@ class PlaylistSourceRepository(
                 channelMatchingRepository.matchAndStore(
                     sourceId,
                     channelEntries.map { it.entity.toRawChannelCandidate().copy(language = it.language) },
-                    trustAll = com.platinum.ott.data.playlist.OpenSources.isTrusted(source.url)
+                    trustAll = com.platinum.ott.data.playlist.OpenSources.isTrusted(source.url) ||
+                        source.label == com.platinum.ott.data.playlist.OpenSources.MUST_HAVE_LABEL
                 )
                 channelMatchingRepository.cleanOrphans()
             } else {

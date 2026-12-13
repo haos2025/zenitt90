@@ -36,6 +36,12 @@ class EpgCleanupWorker @AssistedInject constructor(
 
     override suspend fun doWork(): Result = try {
         epgProgramRepository.cleanupOutsideWindow()
+        // Файл базы сам не уменьшается: после чистки сжимаем его, если в нём много пустых страниц, и пишем размеры в журнал.
+        runCatching {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.platinum.ott.data.local.ZenithDatabase.getInstance(applicationContext).compactIfWasteful(applicationContext)
+            }?.let { com.platinum.ott.core.AppLog.i("База", it) }
+        }
         Result.success()
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e // отмена задачи — не сбой, в журнал не пишем

@@ -56,6 +56,14 @@ class ChannelsViewModel @Inject constructor(
     val epgVersion: kotlinx.coroutines.flow.StateFlow<Int> = _epgVersion
 
     init {
+        // Список каналов уже собирался в этом запуске приложения — показываем его сразу (панель в плеере
+        // каждый раз создаёт ViewModel заново, и полный разбор каналов с потоками занимает заметное время),
+        // а свежие данные подтягиваются следом и тихо заменяют показанные.
+        cache?.let { snap ->
+            _hiddenCategories.value = snap.hidden
+            _categoryOrder.value = snap.order
+            _uiState.value = ChannelsUiState.Success(snap.channels)
+        }
         load()
         // «Занято» и обновление «сейчас в эфире» следуют общему состоянию загрузки программы.
         viewModelScope.launch {
@@ -86,8 +94,23 @@ class ChannelsViewModel @Inject constructor(
         onResult("Загрузка программы запущена. Ход и отчёт — Настройки → Телепрограмма (EPG)")
     }
 
+    private var loadJob: kotlinx.coroutines.Job? = null
+    private var reloadRequested = false
+
     fun load() {
-        viewModelScope.launch {
+        // Экран и init просили загрузку одновременно — раньше разбирался весь список дважды подряд.
+        // Теперь повторный запрос во время загрузки лишь помечается и выполняется один раз после неё.
+        if (loadJob?.isActive == true) { reloadRequested = true; return }
+        loadJob = viewModelScope.launch {
+            do {
+                reloadRequested = false
+                loadOnce()
+            } while (reloadRequested)
+        }
+    }
+
+    private suspend fun loadOnce() {
+        run {
             // Подписанные — сначала, внутри группы — по алфавиту; так
             // пользователь сразу видит свой рабочий список каналов, а
             // разбор кандидатов на подписку/слияние — ниже него.
@@ -100,10 +123,19 @@ class ChannelsViewModel @Inject constructor(
                 android.util.Log.e("ChannelsViewModel", "load failed", e)
                 emptyList()
             }
-            _hiddenCategories.value = repository.hiddenCategoryNames()
-            _categoryOrder.value = repository.categoryOrder()
+            val hidden = repository.hiddenCategoryNames()
+            val order = repository.categoryOrder()
+            _hiddenCategories.value = hidden
+            _categoryOrder.value = order
             _uiState.value = ChannelsUiState.Success(channels)
+            cache = Snapshot(channels, hidden, order)
         }
+    }
+
+    private class Snapshot(val channels: List<ChannelUiItem>, val hidden: List<String>, val order: List<String>)
+
+    private companion object {
+        @Volatile private var cache: Snapshot? = null
     }
 
     /** «Сейчас в эфире» для строки списка (телефон): название передачи и доля прошедшего (0..1). */

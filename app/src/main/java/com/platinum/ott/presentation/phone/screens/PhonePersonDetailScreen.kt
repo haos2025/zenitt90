@@ -1,6 +1,7 @@
 package com.platinum.ott.presentation.phone.screens
 
 import com.platinum.ott.ui.theme.ZenithOnSurfaceVariant
+import com.platinum.ott.navigation.navigateContent
 import com.platinum.ott.ui.theme.ZenithOnSurface
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -70,8 +71,8 @@ fun PhonePersonDetailScreen(personId: Int, navController: NavHostController, vie
                 val onCreditClick: (com.platinum.ott.domain.model.PersonCreditItem) -> Unit = { credit ->
                     scope.launch {
                         val foundId = viewModel.findInCatalog(credit)
-                        if (foundId != null) navController.navigate("detail/$foundId")
-                        else navController.navigate("tmdb/${if (credit.mediaType == "tv") "tv" else "movie"}/${credit.tmdbId}")
+                        if (foundId != null) navController.navigateContent("detail/$foundId")
+                        else navController.navigateContent("tmdb/${if (credit.mediaType == "tv") "tv" else "movie"}/${credit.tmdbId}")
                     }
                 }
 

@@ -70,7 +70,18 @@ object ChannelNameMatcher {
         if (q.isEmpty()) return true
         if (name.contains(q, ignoreCase = true)) return true
         val qk = fullKey(q)
-        return qk.isNotEmpty() && fullKey(name).contains(qk)
+        return qk.isNotEmpty() && cachedFullKey(name).contains(qk)
+    }
+
+    // Транслитерация названия дорогая (разбор на слова + фонетика), а поиск гоняет её по всем каналам на каждое
+    // нажатие — запоминаем готовые ключи (названия повторяются от нажатия к нажатию).
+    private val fullKeyCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private fun cachedFullKey(name: String): String {
+        fullKeyCache[name]?.let { return it }
+        val k = fullKey(name)
+        if (fullKeyCache.size > 20_000) fullKeyCache.clear()
+        fullKeyCache[name] = k
+        return k
     }
 
     private fun levenshtein(a: String, b: String): Int {

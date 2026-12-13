@@ -52,6 +52,16 @@ class SettingsViewModel @Inject constructor(
         _quality.value = next
     }
 
+    // Выравнивание громкости каналов: Выкл / Мягкое / Сильное (применяется при следующем запуске/переключении канала).
+    private val appContext = context
+    private val _volumeLevel = MutableStateFlow(com.platinum.ott.core.AudioLeveler.mode(context))
+    val volumeLevel: StateFlow<Int> = _volumeLevel
+    fun cycleVolumeLevel() {
+        val next = (_volumeLevel.value + 1) % com.platinum.ott.core.AudioLeveler.modeTitles.size
+        com.platinum.ott.core.AudioLeveler.setMode(appContext, next)
+        _volumeLevel.value = next
+    }
+
     private val _subsByDefault = MutableStateFlow(subtitlePrefs.getShowByDefault())
     val subsByDefault: StateFlow<Boolean> = _subsByDefault
     fun setSubsByDefault(enabled: Boolean) { subtitlePrefs.setShowByDefault(enabled); _subsByDefault.value = enabled }

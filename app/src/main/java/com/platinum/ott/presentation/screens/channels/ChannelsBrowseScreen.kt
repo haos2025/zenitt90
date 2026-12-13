@@ -3,6 +3,7 @@ package com.platinum.ott.presentation.screens.channels
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Opacity
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.LocationOn
@@ -253,6 +255,13 @@ fun ChannelsBrowseScreen(
     // «Назад» в режиме «Править» сначала выходит из режима.
     BackHandler(enabled = editMode) { onEditModeChange(false) }
     var searchQuery by remember { mutableStateOf("") }
+    // Поиск применяется с небольшой задержкой (пока печатают — список не перестраивается на каждую букву),
+    // а сам отбор идёт в фоновом потоке: раньше на каждое нажатие все каналы разбирались в главном потоке,
+    // и экран «замирал» на несколько секунд.
+    var appliedQuery by remember { mutableStateOf("") }
+    LaunchedEffect(searchQuery) {
+        if (searchQuery.isBlank()) appliedQuery = "" else { kotlinx.coroutines.delay(250); appliedQuery = searchQuery }
+    }
     // «Недавние»: последние открытые каналы (новые — первыми); последний просмотренный помечается значком эфира.
     var recents by remember { mutableStateOf(prefs.getString(KEY_RECENT, "").orEmpty().split(',').filter { it.isNotBlank() }) }
     val lastPlayedId = remember { prefs.getString(KEY_LAST, null) }
@@ -300,8 +309,8 @@ fun ChannelsBrowseScreen(
             else -> null
         }
     }
-    val baseVisible = remember(subscribedChannels, specialChannels, selectedCategory, searchQuery, favorites, recents, listPlaces) {
-        val q = searchQuery.trim()
+    // Список выбранной категории (дёшево — считается сразу).
+    val categoryVisible = remember(subscribedChannels, specialChannels, selectedCategory, favorites, recents) {
         (if (selectedCategory == SPECIAL_CATEGORY) specialChannels else subscribedChannels)
             .filter {
                 when (selectedCategory) {
@@ -311,13 +320,26 @@ fun ChannelsBrowseScreen(
                     else -> categoryOf(it) == selectedCategory
                 }
             }
-            // Поиск по названию (понимает транслитерацию: «sts» находит «СТС», «матч» — «Match TV») или по номеру канала.
-            .filter {
-                ChannelNameMatcher.matchesQuery(it.canonicalName, searchQuery) ||
-                    (q.isNotEmpty() && q.all { c -> c.isDigit() } && (listPlaces?.get(it.id) ?: it.channelNumber).toString().startsWith(q.trimStart('0').ifEmpty { "0" }))
-            }
             .let { list -> if (selectedCategory == RECENT_CATEGORY) list.sortedBy { recents.indexOf(it.id) } else list }
     }
+    // Поиск по названию (понимает транслитерацию: «sts» находит «СТС», «матч» — «Match TV») или по номеру канала.
+    // Пока считается новый результат — на экране остаётся прежний список (без пустых кадров и зависаний).
+    val searchResult by produceState(initialValue = categoryVisible, categoryVisible, appliedQuery, listPlaces) {
+        val q = appliedQuery.trim()
+        if (q.isEmpty()) {
+            value = categoryVisible
+        } else {
+            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                val digitsOnly = q.all { c -> c.isDigit() }
+                val numPrefix = q.trimStart('0').ifEmpty { "0" }
+                categoryVisible.filter {
+                    ChannelNameMatcher.matchesQuery(it.canonicalName, q) ||
+                        (digitsOnly && (listPlaces?.get(it.id) ?: it.channelNumber).toString().startsWith(numPrefix))
+                }
+            }
+        }
+    }
+    val baseVisible = if (appliedQuery.isBlank()) categoryVisible else searchResult
     // Что рисуем: во время (и сразу после) захвата — порядок из памяти, иначе — порядок из базы.
     val visibleChannels = remember(baseVisible, grabOrder) {
         val order = grabOrder
@@ -333,16 +355,58 @@ fun ChannelsBrowseScreen(
         else if (grabOrder != null) visibleChannels.mapIndexed { i, c -> c.id to i + 1 }.toMap()
         else listPlaces
 
-    // Вернуть панель категорий и поставить фокус на выбранную категорию.
+    // Вернуть панель категорий и поставить фокус на ВЫБРАННУЮ категорию (ту, откуда пользователь ушёл к каналам):
+    // без этого фокус уходил на ближайшую по положению строку, и список «перескакивал» на чужую категорию.
+    val catFixedCountEarly = 3 + (if (specialChannels.isNotEmpty()) 1 else 0)
+    val selectedCatIndex = when (selectedCategory) {
+        ALL_CATEGORY -> 0
+        FAV_CATEGORY -> 1
+        RECENT_CATEGORY -> 2
+        SPECIAL_CATEGORY -> 3
+        else -> catFixedCountEarly + categoryNames.indexOf(selectedCategory).coerceAtLeast(0)
+    }
     LaunchedEffect(focusCategoriesRequest) {
         if (focusCategoriesRequest > 0) {
             categoriesVisible = true
+            withFrameNanos { }
+            // Выбранная категория может быть прокручена за экран (ленивый список) — показываем её до запроса фокуса.
+            try {
+                if (panelMode) chipsState.scrollToItem(selectedCatIndex)
+                else catGridState.scrollToItem(selectedCatIndex)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { }
             repeat(3) { withFrameNanos { } }
             selectedCatRequester.safeRequestFocus()
         }
     }
+    // Фокус на каналы: всегда на ПЕРВЫЙ канал выбранной категории (после смены категории список прокручен в начало).
+    var focusChannelsRequest by remember { mutableIntStateOf(0) }
+    val visibleNow by rememberUpdatedState(visibleChannels)
+    LaunchedEffect(focusChannelsRequest) {
+        if (focusChannelsRequest > 0) {
+            // Ждём, пока сетка пересоберётся под новую категорию: раньше фокус запрашивался до этого и терялся.
+            repeat(3) { withFrameNanos { } }
+            if (visibleNow.isNotEmpty()) firstRowRequester.safeRequestFocus()
+        }
+    }
+    // Смена категории (или поиска) — список показывается с начала, начальный фокус — на первом канале.
+    var lastCategorySeen by remember { mutableStateOf(selectedCategory) }
+    LaunchedEffect(selectedCategory) {
+        if (lastCategorySeen != selectedCategory) {
+            lastCategorySeen = selectedCategory
+            startIndex = -1
+            initialFocusDone = true
+            try { gridState.scrollToItem(0) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { }
+        }
+    }
+    LaunchedEffect(appliedQuery) {
+        try { gridState.scrollToItem(0) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { }
+    }
     fun collapseCategories() {
-        if (visibleChannels.isNotEmpty()) { firstRowRequester.safeRequestFocus(); categoriesVisible = false }
+        if (visibleChannels.isNotEmpty()) {
+            firstRowRequester.safeRequestFocus()
+            categoriesVisible = false
+            focusChannelsRequest++
+        }
     }
     val categoryTitle = when (selectedCategory) { ALL_CATEGORY -> "Все каналы"; FAV_CATEGORY -> "Избранное"; RECENT_CATEGORY -> "Недавние"; SPECIAL_CATEGORY -> "Особые"; else -> selectedCategory }
     // Колонок в сетке каналов (та же формула, что у GridCells.Adaptive) — для шага «вверх/вниз» в режиме захвата.
@@ -555,7 +619,12 @@ fun ChannelsBrowseScreen(
         }
         Spacer(Modifier.height(ZenithDimens.paddingL))
 
-        if (subscribedChannels.isEmpty()) {
+        if (subscribedChannels.isEmpty() && uiState is ChannelsUiState.Loading) {
+            // Список ещё собирается — раньше в это время показывалось «Каналов пока нет — добавьте плейлист».
+            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                Text("Загружаю каналы…", color = ZenithOnSurface.copy(alpha = 0.6f), style = MaterialTheme.typography.titleMedium)
+            }
+        } else if (subscribedChannels.isEmpty()) {
             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(ZenithDimens.paddingM)) {
                     Text(
@@ -742,6 +811,7 @@ fun ChannelsBrowseScreen(
                                         number = shownNumbers?.get(ch.id) ?: ch.channelNumber,
                                         style = chStyle,
                                         isFavorite = !editMode && ch.id in favorites,
+                                        isSpecial = !editMode && ch.id in specialIds,
                                         editMode = editMode,
                                         grabbed = grabbedId == ch.id,
                                         epgVersion = epgVersion,
@@ -754,10 +824,16 @@ fun ChannelsBrowseScreen(
                                             .then(if (ch.id == (grabbedId ?: focusTileId)) Modifier.focusRequester(grabRequester) else Modifier)
                                             .onGloballyPositioned { leftHolder[0] = it.positionInRoot().x }
                                             .onPreviewKeyEvent { e ->
-                                                // «Влево» у левого края каналов при скрытых категориях — вернуть категории.
-                                                if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionLeft && !panelMode && !categoriesVisible &&
-                                                    grabbedId == null && leftHolder[0] - gridLeftPx < 4f
-                                                ) { focusCategoriesRequest++; true } else false
+                                                if (e.type != KeyEventType.KeyDown || grabbedId != null) return@onPreviewKeyEvent false
+                                                // «Влево» у левого края каналов — на выбранную категорию (и когда панель свёрнута,
+                                                // и когда видна: раньше фокус уходил на ближайшую по строке и менял категорию).
+                                                if (e.key == Key.DirectionLeft && !panelMode && leftHolder[0] - gridLeftPx < 4f) {
+                                                    focusCategoriesRequest++; true
+                                                }
+                                                // В панели плеера категории — строка чипов над списком: «Вверх» с первого канала — на выбранный чип.
+                                                else if (e.key == Key.DirectionUp && panelMode && index == 0) {
+                                                    focusCategoriesRequest++; true
+                                                } else false
                                             }
                                     )
                                 }
@@ -853,8 +929,7 @@ fun ChannelsBrowseScreen(
                 total = categoryNames.size,
                 onToggleHidden = { viewModel.setCategoryHidden(if (name == NO_CATEGORY) null else name, !info.third) },
                 onRename = { renameCategoryTarget = name; categoryEditor = null },
-                onUp = { categoryEditor = null; catGrabStart(name); catMove(-1) },
-                onDown = { categoryEditor = null; catGrabStart(name); catMove(1) },
+                onGrab = { categoryEditor = null; catGrabStart(name) },
                 onTop = { categoryEditor = null; catGrabStart(name); catMove(-categoryNames.size) },
                 onBottom = { categoryEditor = null; catGrabStart(name); catMove(categoryNames.size) },
                 onDismiss = { categoryEditor = null }
@@ -1004,13 +1079,14 @@ private fun NowLine(now: ChannelsViewModel.NowShort?, fg: Color = ZenithOnSurfac
     }
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
+@OptIn(ExperimentalTvMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun ChannelTileTv(
     item: ChannelUiItem,
     number: Int,
     style: CardStyle,
     isFavorite: Boolean,
+    isSpecial: Boolean = false,
     editMode: Boolean,
     grabbed: Boolean = false,
     isLast: Boolean = false,
@@ -1059,7 +1135,12 @@ private fun ChannelTileTv(
                 Spacer(Modifier.width(ZenithDimens.paddingSM))
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(item.canonicalName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                        // Длинное название на плитке с фокусом бежит строкой, без фокуса — обрезается многоточием.
+                        Text(
+                            item.canonicalName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = fg, maxLines = 1,
+                            overflow = if (focused && !grabbed) TextOverflow.Clip else TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false).then(if (focused && !grabbed) Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 600) else Modifier)
+                        )
                         item.qualities.firstOrNull()?.let { q -> Text("  $q", style = MaterialTheme.typography.labelSmall, color = accent.copy(alpha = 0.85f), maxLines = 1) }
                         if (editMode && !item.isVisible && !grabbed) Text("  скрыт", color = accent, style = MaterialTheme.typography.labelSmall)
                     }
@@ -1067,8 +1148,12 @@ private fun ChannelTileTv(
                 }
                 Spacer(Modifier.width(ZenithDimens.paddingS))
                 if (grabbed) Text("↕", color = accent, style = MaterialTheme.typography.titleSmall)
-                else if (isFavorite) Icon(Icons.Default.Favorite, contentDescription = "В избранном", tint = fg, modifier = Modifier.size(20.dp))
-                else if (isLast) Icon(Icons.Default.Sensors, contentDescription = "Смотрели последним", tint = fg.copy(alpha = 0.7f), modifier = Modifier.size(20.dp))
+                else {
+                    // «Особый» канал помечен закладкой (как избранный — сердцем); если оба — показываем оба значка.
+                    if (isSpecial) Icon(Icons.Default.Bookmark, contentDescription = "В «Особых»", tint = if (focused) fg else accent, modifier = Modifier.size(20.dp))
+                    if (isFavorite) Icon(Icons.Default.Favorite, contentDescription = "В избранном", tint = fg, modifier = Modifier.size(20.dp))
+                    else if (isLast && !isSpecial) Icon(Icons.Default.Sensors, contentDescription = "Смотрели последним", tint = fg.copy(alpha = 0.7f), modifier = Modifier.size(20.dp))
+                }
             }
             return@Surface
         }
@@ -1086,11 +1171,18 @@ private fun ChannelTileTv(
                 NumberBadge(number, Modifier.align(Alignment.TopStart).padding(6.dp))
                 if (grabbed) Text("↕", color = accent, style = MaterialTheme.typography.titleSmall, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp))
                 else if (editMode && !item.isVisible) Text("скрыт", color = accent, style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp))
-                else if (isFavorite) Icon(Icons.Default.Favorite, contentDescription = "В избранном", tint = Color.White, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(18.dp))
+                else if (isFavorite || isSpecial) Row(Modifier.align(Alignment.TopEnd).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    if (isSpecial) Icon(Icons.Default.Bookmark, contentDescription = "В «Особых»", tint = Color.White, modifier = Modifier.size(18.dp))
+                    if (isFavorite) Icon(Icons.Default.Favorite, contentDescription = "В избранном", tint = Color.White, modifier = Modifier.size(18.dp))
+                }
                 else if (isLast) Icon(Icons.Default.Sensors, contentDescription = "Смотрели последним", tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(18.dp))
             }
             Spacer(Modifier.height(ZenithDimens.paddingXS))
-            Text(item.canonicalName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                item.canonicalName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = fg, maxLines = 1,
+                overflow = if (focused) TextOverflow.Clip else TextOverflow.Ellipsis,
+                modifier = if (focused) Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 600) else Modifier
+            )
             NowLine(now, fg, showBar = false)
         }
     }

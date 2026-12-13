@@ -75,7 +75,9 @@ class ChannelHealthChecker(
      * расписанию), и напрямую из UI ("Проверить сейчас", следующий
      * коммит ChannelsViewModel).
      */
-    suspend fun checkSubscribedChannels() = withContext(Dispatchers.IO) {
+    suspend fun checkSubscribedChannels(background: Boolean = false) = withContext(Dispatchers.IO) {
+        // Фоновая проверка не занимает подключения, пока пользователь смотрит канал с одним источником (см. PlaybackGate).
+        if (background && com.platinum.ott.core.PlaybackGate.shouldPauseBackgroundProbes()) return@withContext
         // Автоскрытые нерусские каналы не проверяем — их всё равно никто не видит.
         val subscribed = channelDao.getSubscribed().filter { hiddenStore.isVisible(it.id, it.category) && policy?.isAutoHidden(it.id, it.canonicalName, it.category) != true }
         val due = subscribed

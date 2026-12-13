@@ -112,6 +112,10 @@ data class TrackOption(val trackGroup: TrackGroup, val trackIndexInGroup: Int, v
  * этого канала сейчас нет вообще (не мешает переключению — баннер просто
  * покажет название канала без программы передач).
  */
+/** Статус воспроизведения для информационной плашки в плеере («Буферизация…», «Переключился на другой источник»). */
+enum class PlayerStatusKind { INFO, WARN, ERROR }
+data class PlayerStatus(val text: String, val kind: PlayerStatusKind = PlayerStatusKind.INFO)
+
 data class ZapBannerInfo(
     val channelId: String,
     val channelName: String,
@@ -265,7 +269,64 @@ class PlayerViewModel @Inject constructor(
         return DefaultDataSource.Factory(getApplication<Application>(), okHttpFactory)
     }
 
+    // ---- 4K/UHD и слабый аппаратный декодер ----
+    // Декодер MediaTek в приставках (Xiaomi Stick и т.п.) не тянет H.264 3840×2160 — Media3 падает с DECODING_FAILED, хотя
+    // другие плееры такой канал показывают программным декодером Android. Если аппаратный декодер упал на видео, этот
+    // же поток перезапускается со следующим декодером из системного списка (программным). Только для него: остальные
+    // каналы идут на железе, как раньше. Сработавший выбор помним 14 дней (по ссылке без query), чтобы не падать каждый раз.
+    private val decoderPrefs = application.getSharedPreferences("zenith_decoder_fallback", android.content.Context.MODE_PRIVATE)
+    // Выбор субтитров пользователем в сериале: следующие серии открываются с теми же субтитрами.
+    private val seriesSubsPrefs = application.getSharedPreferences("zenith_series_subs", android.content.Context.MODE_PRIVATE)
+    // Выравнивание громкости каналов (Настройки → Воспроизведение); по умолчанию выключено.
+    private val flaky = com.platinum.ott.core.FlakyChannels(application)
+    private val audioLeveler = com.platinum.ott.core.AudioLeveler()
+    private fun applyAudioLeveler() {
+        try {
+            audioLeveler.apply(exoPlayer.audioSessionId, com.platinum.ott.core.AudioLeveler.mode(getApplication<Application>()))
+        } catch (_: Throwable) { }
+    }
+    private val badVideoDecoders: MutableSet<String> = java.util.Collections.synchronizedSet(mutableSetOf())
+    private val softwareVideoKeys: MutableSet<String> = java.util.Collections.synchronizedSet(mutableSetOf())
+    @Volatile private var currentStreamKey: String? = null
+    private var pendingSoftwareKey: String? = null
+
+    private fun streamKey(url: String): String = url.substringBefore('?').hashCode().toString()
+
+    private fun loadDecoderMemory() {
+        runCatching {
+            val now = System.currentTimeMillis()
+            badVideoDecoders.addAll(decoderPrefs.getStringSet("bad_decoders", emptySet()).orEmpty())
+            decoderPrefs.getStringSet("software_streams", emptySet()).orEmpty().forEach { e ->
+                val ts = e.substringAfter('|', "0").toLongOrNull() ?: 0L
+                if (now - ts < DECODER_MEMORY_MS) softwareVideoKeys.add(e.substringBefore('|'))
+            }
+        }
+    }
+
+    private fun rememberSoftwareStream(key: String) {
+        runCatching {
+            val now = System.currentTimeMillis()
+            val kept = decoderPrefs.getStringSet("software_streams", emptySet()).orEmpty().filter {
+                !it.startsWith("$key|") && now - (it.substringAfter('|', "0").toLongOrNull() ?: 0L) < DECODER_MEMORY_MS
+            }
+            decoderPrefs.edit()
+                .putStringSet("software_streams", (kept + "$key|$now").takeLast(200).toSet())
+                .putStringSet("bad_decoders", badVideoDecoders.toSet())
+                .apply()
+        }
+    }
+
+    init { loadDecoderMemory() }
+
     val exoPlayer: ExoPlayer = run {
+        // Список декодеров для видео: у потока, которому аппаратный декодер не по силам, упавшие декодеры исключаются.
+        val codecSelector = androidx.media3.exoplayer.mediacodec.MediaCodecSelector { mime, secure, tunneling ->
+            val all = androidx.media3.exoplayer.mediacodec.MediaCodecUtil.getDecoderInfos(mime, secure, tunneling)
+            val key = currentStreamKey
+            if (key != null && mime.startsWith("video/") && key in softwareVideoKeys && badVideoDecoders.isNotEmpty())
+                all.filter { it.name !in badVideoDecoders }.ifEmpty { all }
+            else all
+        }
         // Некоторые IPTV-каналы кодируют звук в AC-3/E-AC-3/MP2: у части устройств платформенного
         // декодера для них нет — видео идёт, звука нет. FFmpeg-расширение (app/libs/*.aar, см.
         // build-ffmpeg-aar.yml) добавляет программный декодер. Режим ON: расширение подключается ПОСЛЕ
@@ -276,6 +337,7 @@ class PlayerViewModel @Inject constructor(
             // Если основной аппаратный декодер не создался/упал — пробуем следующий
             // из списка (в т.ч. программный) вместо молчаливого отсутствия звука/видео.
             .setEnableDecoderFallback(true)
+            .setMediaCodecSelector(codecSelector)
         // Больше не .setMediaSourceFactory(...) на Builder — playVariant()
         // теперь всегда собирает MediaSource сам, свежей фабрикой (см. выше),
         // и отдаёт его через setMediaSource(), а не setMediaItem()/prepare()
@@ -379,8 +441,17 @@ class PlayerViewModel @Inject constructor(
     private var archiveMirrorAttempts = 0
     private var genericRetryAttempts = 0
     private var behindLiveAttempts = 0
+    // Устойчивое восстановление эфира (HTTP 404/403/5xx и обрывы, когда обычные повторы исчерпаны): отсчёт и повтор.
+    private var liveRecoveryAttempts = 0
+    private var liveRecoveryStartedAt = 0L
+    private var liveRecoveryJob: Job? = null
+    private var retryJob: Job? = null
     private val triedArchiveHosts = mutableSetOf<String>()
+
+    // Потоки, для которых при ошибке видеодекодера уже пробовали замену (чтобы не ходить по кругу).
+    private val decoderTriedUrls = mutableSetOf<String>()
     private companion object {
+        const val SERIES_SUBS_AUTO = "auto"
         const val MAX_ARCHIVE_MIRROR_ATTEMPTS = 2
         const val MAX_GENERIC_RETRY_ATTEMPTS = 1
         // Прямой эфир: сбои чаще короткие (перезапуск ленты у провайдера, 502/503) — 2–3 повтора с растущей паузой
@@ -389,6 +460,12 @@ class PlayerViewModel @Inject constructor(
         const val MAX_LIVE_RETRY_WITH_FALLBACK = 2
         const val MAX_BEHIND_LIVE_ATTEMPTS = 3
         const val GENERIC_RETRY_DELAY_MS = 1500L
+        const val FLAKY_EXTRA_RETRIES = 5
+        // Эфир с временным отказом (404/403/5xx/обрыв): паузы 2, 5, 10, 30 с, дальше раз в минуту, не дольше 10 минут подряд.
+        val LIVE_RECOVERY_DELAYS_MS = longArrayOf(2_000L, 5_000L, 10_000L, 30_000L)
+        const val LIVE_RECOVERY_REPEAT_MS = 60_000L
+        const val LIVE_RECOVERY_WINDOW_MS = 10L * 60 * 1000
+        const val DECODER_MEMORY_MS = 14L * 24 * 60 * 60 * 1000
         // РЕДИЗАЙН (заппинг) — сколько показывать мини-EPG баннер после
         // переключения канала, если не пришло новое переключение раньше.
         const val ZAP_BANNER_DURATION_MS = 4000L
@@ -439,6 +516,24 @@ class PlayerViewModel @Inject constructor(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 // Конец серии — запускаем отсчёт; любое другое состояние (перемотали назад, начали заново) его отменяет.
                 if (playbackState == Player.STATE_ENDED) { extEnded = true; startAutoNext() } else cancelAutoNext()
+                when (playbackState) {
+                    Player.STATE_BUFFERING -> {
+                        bufferingJob?.cancel()
+                        val first = !hasPlayedThisVariant
+                        bufferingJob = viewModelScope.launch {
+                            // Короткие подгрузки плашкой не показываем — только то, что пользователь заметит.
+                            delay(if (first) 700L else 1_500L)
+                            if (exoPlayer.playbackState == Player.STATE_BUFFERING && _uiState.value is PlayerUiState.Ready) {
+                                showStatus(if (first) "Подключение к каналу…" else "Буферизация…", PlayerStatusKind.INFO, clearOnPlay = true)
+                            }
+                        }
+                    }
+                    Player.STATE_READY -> {
+                        bufferingJob?.cancel()
+                        if (statusClearsOnPlay) clearStatus()
+                    }
+                    else -> bufferingJob?.cancel()
+                }
             }
 
             override fun onPositionDiscontinuity(
@@ -450,10 +545,22 @@ class PlayerViewModel @Inject constructor(
                 }
             }
 
+            override fun onAudioSessionIdChanged(audioSessionId: Int) { applyAudioLeveler() }
+
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 _isPlaying.value = isPlaying
+                if (isPlaying) applyAudioLeveler()
+                if (isPlaying) {
+                    hasPlayedThisVariant = true; bufferingJob?.cancel(); if (statusClearsOnPlay) clearStatus()
+                    if (currentMovieId.startsWith("ch_")) flaky.notePlaying(currentMovieId)
+                }
                 // Поток снова играет — счётчики повторов начинаются заново (иначе три сбоя за вечер исчерпали бы их навсегда).
-                if (isPlaying) { genericRetryAttempts = 0; behindLiveAttempts = 0 }
+                if (isPlaying) {
+                    genericRetryAttempts = 0; behindLiveAttempts = 0
+                    liveRecoveryAttempts = 0; liveRecoveryStartedAt = 0L
+                    // Программный декодер реально заиграл — запоминаем этот поток (и упавший аппаратный декодер).
+                    pendingSoftwareKey?.let { rememberSoftwareStream(it); pendingSoftwareKey = null }
+                }
                 // Сохраняем сразу на паузу/остановку — это ловит выход
                 // пользователя из плеера куда надёжнее, чем только
                 // периодический автосейв (viewModelScope уже отменён к
@@ -477,6 +584,11 @@ class PlayerViewModel @Inject constructor(
                 val httpStatus = generateSequence(error as Throwable) { it.cause }
                     .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
                     .firstOrNull()?.responseCode
+                if (isLive) {
+                    flaky.noteFailure(currentMovieId)
+                    // Отказ, похожий на лимит подключений: на время просмотра фоновые проверки потоков не запускаем.
+                    if (httpStatus == 403 || httpStatus == 404 || httpStatus == 429 || httpStatus == 509) com.platinum.ott.core.PlaybackGate.noteLimitSignal()
+                }
                 AppLog.e(
                     "Плеер",
                     "${error.errorCodeName}${httpStatus?.let { " (HTTP $it)" } ?: ""} | ${currentTitle.ifBlank { currentMovieId }}" +
@@ -508,9 +620,19 @@ class PlayerViewModel @Inject constructor(
                         exoPlayer.prepare()
                         exoPlayer.play()
                     }
+                    // Сбой именно звука (декодер/AudioTrack): видео не должно из-за этого умирать. Один раз на поток:
+                    // другая дорожка звука, а если её нет — продолжаем без звука с понятной плашкой.
+                    current != null && isAudioFailure(error) && audioRecoveryTried.add(triedUrl.orEmpty()) -> {
+                        recoverFromAudioFailure(error, current)
+                    }
                     // Эфир: сначала повторяем тот же поток (растущая пауза), и только потом уходим на другой вариант.
                     isLive && current != null && triedUrl != null && isTransientNetworkError && genericRetryAttempts < retryLimit -> {
                         retryOrShowError(error, current, 0L)
+                    }
+                    // Эфир: декодер устройства не тянет видео (4K/UHD). Повтор тем же декодером бесполезен: сначала
+                    // этот же поток другим (программным) декодером, потом другой поток канала, и только потом ошибка.
+                    isLive && current != null && decoderIssueOf(error) != null -> {
+                        fallbackOnDecoderIssue(error, current, decoderIssueOf(error)!!)
                     }
                     current != null && nextVariant != null -> {
                         // Текущий источник не проигрался — пробуем следующий по
@@ -520,6 +642,7 @@ class PlayerViewModel @Inject constructor(
                         genericRetryAttempts = 0
                         behindLiveAttempts = 0
                         AppLog.w("Плеер", "Переключаюсь на следующий вариант потока (${currentIndex + 2} из ${current.variants.size})")
+                        showStatus("Источник не отвечает — переключился на другой (${currentIndex + 2} из ${current.variants.size})", PlayerStatusKind.WARN, autoClearMs = 6_000L)
                         playVariant(nextVariant, 0L)
                         _uiState.value = current.copy(currentVariant = nextVariant)
                     }
@@ -563,6 +686,14 @@ class PlayerViewModel @Inject constructor(
                         genericRetryAttempts < MAX_GENERIC_RETRY_ATTEMPTS -> {
                         retryOrShowError(error, current, exoPlayer.currentPosition)
                     }
+                    // Эфир: сервер ответил 404/403/5xx или связь оборвалась, а обычные повторы и другие варианты потока
+                    // кончились. У многих провайдеров это временно (лимит подключений, перезапуск ленты) — канал сам
+                    // возвращается через секунды или минуты. Не показываем окончательную ошибку, а повторяем с отсчётом
+                    // на плашке (на нескольких источниках — по кругу), пока не пройдёт LIVE_RECOVERY_WINDOW_MS.
+                    isLive && current != null && triedUrl != null && (httpStatus != null || isTransientNetworkError) &&
+                        canRecoverLive() -> {
+                        startLiveRecovery(current, httpStatus)
+                    }
                     else -> showFinalError(error, currentMovieId, triedUrl)
                 }
             }
@@ -585,7 +716,8 @@ class PlayerViewModel @Inject constructor(
                         else g.getTrackFormat(i).sampleMimeType?.let { unsupportedMimes += it.substringAfter('/').uppercase(); unsupportedRaw += it }
                     }
                 }
-                _audioIssue.value = if (audioGroups > 0 && audioSupported == 0)
+                _audioIssue.value = if (audioFailText != null) audioFailText
+                else if (audioGroups > 0 && audioSupported == 0)
                     "Звук не воспроизводится: кодек ${unsupportedMimes.joinToString().ifEmpty { "неизвестен" }} не поддерживается устройством" +
                         " [${ffmpegStatus(unsupportedRaw.firstOrNull())}]"
                 else null
@@ -609,6 +741,34 @@ class PlayerViewModel @Inject constructor(
                             C.TRACK_TYPE_TEXT -> subtitles += option
                             else -> {}
                         }
+                    }
+                }
+                // Пользователь включал субтитры в этом сериале — на новой серии включаем те же.
+                val remembered = seriesSubsPending
+                if (remembered != null && remembered != SERIES_SUBS_AUTO && !subsUserOff && !subsAutoPicked && subtitles.isNotEmpty()) {
+                    subsAutoPicked = true
+                    val parts = remembered.split('\t')
+                    val wantLang = parts.getOrNull(0).orEmpty()
+                    val wantLabel = parts.getOrNull(1).orEmpty()
+                    fun langOf(o: TrackOption) = o.trackGroup.getFormat(o.trackIndexInGroup).language?.lowercase().orEmpty()
+                    val match = subtitles.firstOrNull { it.label == wantLabel && langOf(it) == wantLang }
+                        ?: subtitles.firstOrNull { wantLang.isNotEmpty() && langOf(it) == wantLang }
+                        ?: subtitles.firstOrNull { wantLabel.isNotEmpty() && it.label == wantLabel }
+                        ?: autoPickSubtitle(subtitles)
+                    if (!match.isSelected) selectSubtitleTrack(match, remember = false)
+                }
+                // Запомнены автосубтитры, а готовых дорожек у этой серии нет — запускаем генерацию.
+                if (remembered == SERIES_SUBS_AUTO && !subsUserOff && !subsAutoGenTried &&
+                    subtitles.isEmpty() && externalSubtitleUrl == null && currentMovieId.isNotEmpty() && !currentMovieId.startsWith("ch_") &&
+                    tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO || it.type == C.TRACK_TYPE_VIDEO }
+                ) {
+                    subsAutoGenTried = true
+                    val forId = currentMovieId
+                    viewModelScope.launch {
+                        delay(2_000)
+                        if (currentMovieId == forId && !subsUserOff && subtitleOrchestrator.state.value is AutoSubtitleState.Off &&
+                            !exoPlayer.currentTracks.isTypeSelected(C.TRACK_TYPE_TEXT)
+                        ) enableAutoSubtitles(silent = true)
                     }
                 }
                 // «Субтитры по умолчанию»: если плеер сам ничего не выбрал — берём лучшую дорожку (один раз на загрузку).
@@ -676,7 +836,10 @@ class PlayerViewModel @Inject constructor(
     // Один раз, не больше (MAX_GENERIC_RETRY_ATTEMPTS) — иначе при реально
     // недоступном источнике пользователь просто ждал бы дольше того же
     // результата, вместо того чтобы сразу увидеть ошибку.
-    private fun maxLiveRetries(hasFallback: Boolean) = if (hasFallback) MAX_LIVE_RETRY_WITH_FALLBACK else MAX_LIVE_RETRY_ATTEMPTS
+    private fun isFlakyNow(): Boolean = currentMovieId.startsWith("ch_") && flaky.isFlaky(currentMovieId)
+    // «Капризные» каналы (после сбоя уже возвращались) повторяем настойчивее: +5 попыток и более длинные паузы.
+    private fun maxLiveRetries(hasFallback: Boolean) =
+        (if (hasFallback) MAX_LIVE_RETRY_WITH_FALLBACK else MAX_LIVE_RETRY_ATTEMPTS) + (if (isFlakyNow()) FLAKY_EXTRA_RETRIES else 0)
 
     private fun retryOrShowError(error: PlaybackException, current: PlayerUiState.Ready, resumePosition: Long) {
         val isLive = currentMovieId.startsWith("ch_") && !current.isCatchup
@@ -685,15 +848,162 @@ class PlayerViewModel @Inject constructor(
         if (genericRetryAttempts < limit) {
             genericRetryAttempts++
             // Пауза растёт: 1,5 с → 3 с → 4,5 с (для обычного видео повтор один — 1,5 с).
-            val pause = GENERIC_RETRY_DELAY_MS * genericRetryAttempts
-            AppLog.w("Плеер", "Повтор $genericRetryAttempts из $limit через ${pause} мс")
-            viewModelScope.launch {
+            val flakyChannel = isLive && isFlakyNow()
+            val pause = if (flakyChannel) minOf(2_000L * genericRetryAttempts, 15_000L) else GENERIC_RETRY_DELAY_MS * genericRetryAttempts
+            AppLog.w("Плеер", "Повтор $genericRetryAttempts из $limit через ${pause} мс" + (if (flakyChannel) " (капризный канал)" else ""))
+            showStatus(
+                (if (flakyChannel) "Канал капризный — повтор" else "Нет связи с источником — повтор") + " $genericRetryAttempts из $limit…",
+                PlayerStatusKind.WARN, clearOnPlay = true
+            )
+            retryJob?.cancel()
+            retryJob = viewModelScope.launch {
                 delay(pause)
                 playVariant(current.currentVariant, resumePosition)
             }
         } else {
             showFinalError(error, currentMovieId, current.currentVariant.url)
         }
+    }
+
+    private fun canRecoverLive(): Boolean =
+        liveRecoveryStartedAt == 0L || System.currentTimeMillis() - liveRecoveryStartedAt < LIVE_RECOVERY_WINDOW_MS
+
+    /** Повтор эфира с живым отсчётом на плашке. Несколько источников — следующий по кругу, один — тот же. */
+    private fun startLiveRecovery(current: PlayerUiState.Ready, httpStatus: Int?) {
+        if (liveRecoveryStartedAt == 0L) liveRecoveryStartedAt = System.currentTimeMillis()
+        val n = liveRecoveryAttempts++
+        val delayMs = LIVE_RECOVERY_DELAYS_MS.getOrElse(n) { LIVE_RECOVERY_REPEAT_MS }
+        val idx = current.variants.indexOf(current.currentVariant)
+        val target = if (current.variants.size > 1) current.variants[(idx + 1) % current.variants.size] else current.currentVariant
+        val codeText = httpStatus?.let { " (HTTP $it)" } ?: ""
+        AppLog.w("Плеер", "Эфир временно недоступен$codeText — повтор №${n + 1} через ${delayMs / 1000} с" +
+            (if (target != current.currentVariant) ", источник ${current.variants.indexOf(target) + 1} из ${current.variants.size}" else ""))
+        retryJob?.cancel()
+        liveRecoveryJob?.cancel()
+        liveRecoveryJob = viewModelScope.launch {
+            var left = (delayMs + 999) / 1000
+            while (left > 0) {
+                showStatus("Канал временно недоступен$codeText — повтор через $left с", PlayerStatusKind.WARN, clearOnPlay = true)
+                delay(1000L)
+                left--
+            }
+            showStatus("Подключаюсь к каналу заново…", PlayerStatusKind.WARN, clearOnPlay = true)
+            if (target != current.currentVariant) {
+                (_uiState.value as? PlayerUiState.Ready)?.let { _uiState.value = it.copy(currentVariant = target) }
+            }
+            playVariant(target, 0L)
+        }
+    }
+
+    private val audioRecoveryTried = mutableSetOf<String>()
+    private var audioFailText: String? = null
+
+    /** Ошибка звукового тракта: декодер звука или AudioTrack (а не видео и не сеть). */
+    private fun isAudioFailure(error: PlaybackException): Boolean {
+        val code = error.errorCode
+        if (code == PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED || code == PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED) return true
+        val mime = (error as? androidx.media3.exoplayer.ExoPlaybackException)?.rendererFormat?.sampleMimeType ?: return false
+        val decoderCode = code == PlaybackException.ERROR_CODE_DECODING_FAILED || code == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+            code == PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES || code == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
+        return decoderCode && mime.startsWith("audio/")
+    }
+
+    private fun recoverFromAudioFailure(error: PlaybackException, current: PlayerUiState.Ready) {
+        AppLog.w("Звук", "Сбой звука (${error.errorCodeName}) — пробую продолжить: ${currentTitle.ifBlank { currentMovieId }}")
+        val alt = current.audioTracks.firstOrNull { !it.isSelected }
+        if (alt != null) {
+            selectAudioTrack(alt)
+            showStatus("Звук не заработал — включена другая дорожка: ${alt.label}", PlayerStatusKind.WARN, autoClearMs = 7_000L)
+        } else {
+            audioFailText = "Звук этого потока не воспроизводится (${error.errorCodeName}) — видео идёт без звука"
+            _audioIssue.value = audioFailText
+            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build()
+            showStatus("Звук недоступен — видео идёт без звука", PlayerStatusKind.WARN, autoClearMs = 8_000L)
+        }
+        exoPlayer.prepare()
+        exoPlayer.play()
+    }
+
+    private class DecoderIssue(val width: Int, val height: Int, val mime: String?)
+
+    /** Ошибка именно видеодекодера (не звука): не тянет разрешение/кодек. Иначе null — прежнее поведение. */
+    private fun decoderIssueOf(error: PlaybackException): DecoderIssue? {
+        val code = error.errorCode
+        val isDecoderCode = code == PlaybackException.ERROR_CODE_DECODING_FAILED ||
+            code == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
+            code == PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES ||
+            code == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
+        if (!isDecoderCode) return null
+        val format = (error as? androidx.media3.exoplayer.ExoPlaybackException)?.rendererFormat
+        val mime = format?.sampleMimeType
+        if (mime != null && !mime.startsWith("video/")) return null
+        return DecoderIssue(format?.width ?: -1, format?.height ?: -1, mime)
+    }
+
+    /** Имя упавшего декодера из текста исключения Media3 («Decoder failed: OMX.MTK.VIDEO.DECODER.AVC»). */
+    private fun failedDecoderName(error: PlaybackException): String? =
+        generateSequence(error as Throwable) { it.cause }
+            .mapNotNull { it.message }
+            .firstOrNull { it.startsWith("Decoder failed: ") }
+            ?.removePrefix("Decoder failed: ")?.trim()?.takeIf { it.isNotEmpty() }
+
+    private fun isSoftwareDecoderName(name: String): Boolean =
+        name.startsWith("OMX.google.") || name.startsWith("c2.android.") || name.startsWith("c2.google.")
+
+    private fun toastLong(text: String) {
+        android.widget.Toast.makeText(getApplication<Application>(), text, android.widget.Toast.LENGTH_LONG).show()
+    }
+
+    private fun fallbackOnDecoderIssue(error: PlaybackException, current: PlayerUiState.Ready, issue: DecoderIssue) {
+        val url = current.currentVariant.url
+        val res = if (issue.width > 0 && issue.height > 0) "${issue.width}×${issue.height}" else "?"
+        // 1) Тот же поток, но другим декодером из системного списка (после аппаратного — программный).
+        if (url !in decoderTriedUrls) {
+            decoderTriedUrls += url
+            val infos = runCatching {
+                androidx.media3.exoplayer.mediacodec.MediaCodecUtil
+                    .getDecoderInfos(issue.mime ?: MimeTypes.VIDEO_H264, false, false).map { it.name }
+            }.getOrDefault(emptyList())
+            val failed = failedDecoderName(error) ?: infos.firstOrNull { !isSoftwareDecoderName(it) }
+            val alternatives = infos.filter { it != failed && it !in badVideoDecoders }
+            // Если упал уже программный декодер — менять нечего.
+            if (failed != null && !isSoftwareDecoderName(failed) && alternatives.isNotEmpty()) {
+                badVideoDecoders += failed
+                softwareVideoKeys += streamKey(url)
+                pendingSoftwareKey = streamKey(url)
+                genericRetryAttempts = 0
+                behindLiveAttempts = 0
+                AppLog.w("Плеер", "Декодер $failed не тянет видео $res — перезапускаю поток другим декодером (${alternatives.first()})")
+                toastLong("Декодер приставки не тянет $res — включён программный, возможны подтормаживания")
+                showStatus("Видео $res: включён программный декодер, возможны подтормаживания", PlayerStatusKind.WARN, autoClearMs = 7_000L)
+                playVariant(current.currentVariant, 0L)
+                return
+            }
+        }
+        // 2) Другой поток ЭТОГО ЖЕ канала (потоки с «4K/UHD» в названии — в самый конец).
+        val other = current.variants
+            .filter { it.url !in decoderTriedUrls && it.url != url }
+            .sortedBy { if (com.platinum.ott.data.repository.ChannelNameParts.parse(it.quality).quality == "4K") 1 else 0 }
+            .firstOrNull()
+        if (other != null) {
+            genericRetryAttempts = 0
+            behindLiveAttempts = 0
+            AppLog.w("Плеер", "Видео $res не воспроизводится — пробую другой поток этого канала")
+            showStatus("Видео $res не тянет устройство — другой поток этого канала", PlayerStatusKind.WARN, autoClearMs = 6_000L)
+            playVariant(other, 0L)
+            _uiState.value = current.copy(currentVariant = other)
+            return
+        }
+        // 3) Совсем не вышло — понятная причина вместо голого DECODING_FAILED.
+        val urlInfo = " | url: ${AppLog.maskUrl(url)}"
+        val text = AppLog.maskSecrets(
+            "Не удалось показать видео $res: не справились ни аппаратный, ни программный декодер устройства. " +
+                "${error.errorCodeName} (id: $currentMovieId)$urlInfo"
+        )
+        AppLog.e("Плеер", "Показана ошибка: $text")
+        clearStatus()
+        _uiState.value = PlayerUiState.Error(text)
     }
 
     private fun showFinalError(error: PlaybackException, movieId: String, url: String?) {
@@ -703,6 +1013,7 @@ class PlayerViewModel @Inject constructor(
         val urlInfo = url?.let { " | url: ${AppLog.maskUrl(it)}" } ?: ""
         val text = AppLog.maskSecrets("${describePlaybackError(error)} (id: $movieId)$urlInfo")
         AppLog.e("Плеер", "Показана ошибка: $text")
+        clearStatus()
         _uiState.value = PlayerUiState.Error(text)
     }
 
@@ -983,7 +1294,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     /** Перед закрытием экрана: пауза (она же досохраняет историю). */
-    fun stopForExit() { exoPlayer.pause() }
+    fun stopForExit() { liveRecoveryJob?.cancel(); retryJob?.cancel(); exoPlayer.pause(); com.platinum.ott.core.PlaybackGate.clear() }
 
     fun loadMovie(movieId: String, preferredVariantUrl: String? = null, catchupStartMillis: Long? = null, catchupEndMillis: Long? = null) {
         if (movieId.startsWith(EXTERNAL_PLAYER_ID_PREFIX) || ExternalHistoryStore.isExternalId(movieId)) {
@@ -1005,7 +1316,21 @@ class PlayerViewModel @Inject constructor(
         // "донашиваться" сюда (см. поля объявления выше).
         archiveMirrorAttempts = 0
         genericRetryAttempts = 0
+        // Отложенные повторы прошлого канала не должны сработать на новом.
+        liveRecoveryJob?.cancel(); retryJob?.cancel()
+        liveRecoveryAttempts = 0; liveRecoveryStartedAt = 0L
         triedArchiveHosts.clear()
+        decoderTriedUrls.clear()
+        pendingSoftwareKey = null
+        // Звук, отключённый после сбоя аудио на прошлом канале/серии, на новом снова включается.
+        audioRecoveryTried.clear()
+        audioFailText = null
+        _audioIssue.value = null
+        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false).build()
+        // Внешние субтитры прошлой серии не должны «прилипать» к следующей.
+        externalSubtitleUrl = null
+        clearStatus()
         exoPlayer.playbackParameters = androidx.media3.common.PlaybackParameters.DEFAULT
         viewModelScope.launch {
             _uiState.value = PlayerUiState.Loading
@@ -1123,6 +1448,8 @@ class PlayerViewModel @Inject constructor(
                 // явно РАЗРЕШАЕТ или ЗАПРЕЩАЕТ тип трека — реальный переключатель,
                 // а не фиктивный, как было убрано из настроек раньше.
                 applySubtitleDefault(forceOn = false)
+                // Прямой эфир с единственным источником: пока смотрим, фоновые проверки потоков не занимают подключения.
+                com.platinum.ott.core.PlaybackGate.setWatching(live = movieId.startsWith("ch_"), singleSourceChannel = variants.size <= 1)
                 playVariant(initial, resumePositionMs)
 
                 // "Следующий/предыдущий эпизод" вместо перемотки в панели
@@ -1404,6 +1731,26 @@ class PlayerViewModel @Inject constructor(
 
     fun playLive() { if (currentMovieId.startsWith("ch_")) loadMovie(currentMovieId) }
 
+    // Информационная плашка: что сейчас происходит с потоком. Буферизация и повторы гаснут, как только поток заиграл;
+    // сообщения о переключении источника/декодера — сами через несколько секунд.
+    private val _status = MutableStateFlow<PlayerStatus?>(null)
+    val status: StateFlow<PlayerStatus?> = _status
+    private var statusJob: Job? = null
+    private var bufferingJob: Job? = null
+    private var statusClearsOnPlay = false
+    private var hasPlayedThisVariant = false
+    private fun showStatus(text: String, kind: PlayerStatusKind = PlayerStatusKind.INFO, autoClearMs: Long = 0L, clearOnPlay: Boolean = false) {
+        statusJob?.cancel()
+        statusClearsOnPlay = clearOnPlay
+        _status.value = PlayerStatus(text, kind)
+        if (autoClearMs > 0) statusJob = viewModelScope.launch { delay(autoClearMs); _status.value = null; statusClearsOnPlay = false }
+    }
+    private fun clearStatus() {
+        statusJob?.cancel(); bufferingJob?.cancel()
+        statusClearsOnPlay = false
+        _status.value = null
+    }
+
     private val _zapBanner = MutableStateFlow<ZapBannerInfo?>(null)
     val zapBanner: StateFlow<ZapBannerInfo?> = _zapBanner
 
@@ -1517,15 +1864,27 @@ class PlayerViewModel @Inject constructor(
     private var subsUserOff = false
     private var subsAutoPicked = false
     private var subsAutoGenTried = false
+    /** Сохранённый выбор субтитров для текущей серии/сериала: null — не было, SERIES_SUBS_AUTO или "язык\tназвание". */
+    private var seriesSubsPending: String? = null
+    private fun seriesSubsKey(): String? =
+        currentSeriesId?.takeIf { it.isNotBlank() && !currentMovieId.startsWith("ch_") }
+    private fun rememberSeriesSubs(value: String?) {
+        val key = seriesSubsKey() ?: return
+        runCatching {
+            seriesSubsPrefs.edit().apply { if (value == null) remove(key) else putString(key, value) }.apply()
+        }
+        seriesSubsPending = value
+    }
     private fun applySubtitleDefault(forceOn: Boolean) {
         subsUserOff = false
         subsAutoPicked = false
         subsAutoGenTried = false
+        seriesSubsPending = seriesSubsKey()?.let { runCatching { seriesSubsPrefs.getString(it, null) }.getOrNull() }
         val on = subtitlePrefs.getShowByDefault()
         val builder = exoPlayer.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !(on || forceOn))
-        if (on) {
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !(on || forceOn || seriesSubsPending != null))
+        if (on || seriesSubsPending != null) {
             val device = java.util.Locale.getDefault().language
             val langs = linkedSetOf("ru", "rus")
             if (device.isNotBlank()) langs += device
@@ -1551,9 +1910,13 @@ class PlayerViewModel @Inject constructor(
             .setOverrideForType(TrackSelectionOverride(option.trackGroup, option.trackIndexInGroup))
             .build()
     }
-    fun selectSubtitleTrack(option: TrackOption) {
+    fun selectSubtitleTrack(option: TrackOption, remember: Boolean = true) {
         subsUserOff = false
         subsAutoPicked = true
+        if (remember) {
+            val f = option.trackGroup.getFormat(option.trackIndexInGroup)
+            rememberSeriesSubs((f.language?.lowercase().orEmpty()) + "\t" + option.label)
+        }
         exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
             .setOverrideForType(TrackSelectionOverride(option.trackGroup, option.trackIndexInGroup))
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
@@ -1566,6 +1929,7 @@ class PlayerViewModel @Inject constructor(
         // «Выключены» выключает и автосубтитры (раньше они продолжали генерироваться и рисоваться).
         subtitleOrchestrator.stop()
         subsUserOff = true
+        rememberSeriesSubs(null)
         exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
@@ -1616,6 +1980,7 @@ class PlayerViewModel @Inject constructor(
         val durationMs = exoPlayer.duration
         if (durationMs <= 0) { refuse("Автосубтитры: плеер ещё не знает длительность видео"); return } // C.TIME_UNSET или ещё не готово
         android.util.Log.d("ZenithSubs", "enableAutoSubtitles start: title=$currentTitle year=$currentYear duration=$durationMs")
+        if (!silent) rememberSeriesSubs(SERIES_SUBS_AUTO)
         subtitleOrchestrator.start(
             scope = viewModelScope,
             title = currentTitle,
@@ -1649,6 +2014,8 @@ class PlayerViewModel @Inject constructor(
     }
 
     private fun playVariant(v: StreamVariant, seekTo: Long = 0L) {
+        currentStreamKey = streamKey(v.url)
+        hasPlayedThisVariant = false
         // Свои заголовки канала (#EXTVLCOPT) поверх общего дефолта — если
         // канал ничего не требует явно, edge-case не ломается, просто
         // используется тот же generic User-Agent, что и раньше.
@@ -1711,6 +2078,8 @@ class PlayerViewModel @Inject constructor(
         super.onCleared()
         historyAutosaveJob?.cancel()
         prefetchJob?.cancel()
+        audioLeveler.release()
+        com.platinum.ott.core.PlaybackGate.clear()
         // PROMPT_SUBTITLES.md, подзадача 6 — subtitleOrchestrator живёт в
         // SessionGraph (на весь процесс, переиспользуется между экранами
         // плеера), а не создаётся заново на каждый PlayerViewModel — явно

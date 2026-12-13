@@ -33,6 +33,78 @@ abstract class ZenithDatabase : RoomDatabase() {
     abstract fun epgProgramDao(): EpgProgramDao
     abstract fun syncTombstoneDao(): SyncTombstoneDao
 
+    /**
+     * Подробный отчёт о размерах (в журнал «База»): файл и WAL, свободные страницы, число строк и приблизительный объём
+     * по таблицам, самые «тяжёлые» каналы EPG, размеры папок приложения. Каждый пункт в своём runCatching —
+     * ошибка одного запроса не мешает остальным.
+     */
+    fun diagnosticReport(context: Context): List<String> {
+        val out = ArrayList<String>()
+        fun mb(bytes: Long) = String.format(java.util.Locale.US, "%.1f МБ", bytes / 1048576.0)
+        fun dirSize(f: java.io.File): Long = if (!f.exists()) 0L else if (f.isFile) f.length() else f.listFiles().orEmpty().sumOf { dirSize(it) }
+        val db = openHelper.writableDatabase
+        fun long(sql: String): Long = db.query(sql).use { if (it.moveToFirst()) it.getLong(0) else 0L }
+        runCatching {
+            val file = context.getDatabasePath("zenith.db")
+            val wal = java.io.File(file.path + "-wal")
+            val pageSize = long("PRAGMA page_size"); val pages = long("PRAGMA page_count"); val free = long("PRAGMA freelist_count")
+            out += "Файл базы ${mb(file.length())}, журнал WAL ${mb(wal.length())}; свободных страниц ${free} из $pages (${mb(free * pageSize)} вернёт сжатие)"
+        }
+        for (t in listOf("epg_programs", "channels", "channel_streams", "playlist_movies", "movies", "metadata", "favorites", "watch_history", "sync_tombstones", "plugins", "series_schedule")) {
+            runCatching { out += "Таблица $t: ${long("SELECT COUNT(*) FROM $t")} строк" }
+        }
+        runCatching {
+            val bytes = long("SELECT COALESCE(SUM(LENGTH(id)*2 + LENGTH(channelId)*2 + LENGTH(title) + COALESCE(LENGTH(description),0) + COALESCE(LENGTH(category),0) + 32), 0) FROM epg_programs")
+            val epgChannels = long("SELECT COUNT(DISTINCT channelId) FROM epg_programs")
+            val epgRows = long("SELECT COUNT(*) FROM epg_programs")
+            out += "EPG: данные ≈ ${mb(bytes)} (+ индексы), каналов с программой $epgChannels, строк у канала в среднем ${if (epgChannels > 0) epgRows / epgChannels else 0}"
+        }
+        runCatching {
+            val now = System.currentTimeMillis()
+            out += "EPG: старше 2 часов ${long("SELECT COUNT(*) FROM epg_programs WHERE endTimeMillis < ${now - 2 * 3600_000L}")}, " +
+                "старше суток ${long("SELECT COUNT(*) FROM epg_programs WHERE endTimeMillis < ${now - 24 * 3600_000L}")}, " +
+                "у несуществующих каналов ${long("SELECT COUNT(*) FROM epg_programs WHERE channelId NOT IN (SELECT id FROM channels)")}, " +
+                "глубина архива у потоков до ${long("SELECT COALESCE(MAX(catchupDays), 0) FROM channel_streams")} сут."
+        }
+        runCatching {
+            db.query("SELECT channelId, COUNT(*) AS c FROM epg_programs GROUP BY channelId ORDER BY c DESC LIMIT 3").use { c ->
+                while (c.moveToNext()) out += "EPG, больше всего у канала: ${c.getString(0).take(60)} — ${c.getLong(1)} строк"
+            }
+        }
+        runCatching {
+            val bytes = long("SELECT COALESCE(SUM(LENGTH(id) + LENGTH(title) + LENGTH(streamUrl) + COALESCE(LENGTH(poster),0) + COALESCE(LENGTH(seriesTitle),0) + 40), 0) FROM playlist_movies")
+            out += "Фильмы/сериалы плейлистов: данные ≈ ${mb(bytes)}"
+        }
+        runCatching {
+            out += "Папки: постеры ${mb(dirSize(java.io.File(context.cacheDir, "poster_cache")))}, " +
+                "снимки плейлистов ${mb(dirSize(java.io.File(context.filesDir, "playlist_sources")))}, " +
+                "субтитры ${mb(dirSize(java.io.File(context.filesDir, "subtitle_cues")))}, " +
+                "плагины/парсеры ${mb(dirSize(java.io.File(context.filesDir, "plugins")) + dirSize(java.io.File(context.filesDir, "scripts")))}, " +
+                "краш-логи ${mb(dirSize(java.io.File(context.filesDir, "crash_logs")))}"
+        }
+        return out
+    }
+
+    /**
+     * Сжимает файл базы (VACUUM), если в нём много пустых страниц. SQLite сам файл не уменьшает: после удаления EPG
+     * место остаётся внутри файла и только переиспользуется. Сжатие — только когда свободно ≥ 32 МБ и ≥ 20% страниц
+     * и на диске хватает места (нужно примерно два размера базы). Возвращает описание, если сжимали.
+     */
+    fun compactIfWasteful(context: Context): String? {
+        val db = openHelper.writableDatabase
+        fun long(sql: String): Long = db.query(sql).use { if (it.moveToFirst()) it.getLong(0) else 0L }
+        val pageSize = long("PRAGMA page_size"); val pages = long("PRAGMA page_count"); val free = long("PRAGMA freelist_count")
+        if (pages <= 0L) return null
+        val wasted = free * pageSize
+        if (wasted < 32L * 1024 * 1024 || free * 100 / pages < 20) return null
+        val file = context.getDatabasePath("zenith.db")
+        val before = file.length()
+        if ((file.parentFile?.usableSpace ?: 0L) < before * 2) return "Сжатие базы пропущено: не хватает места на диске"
+        db.execSQL("VACUUM")
+        val after = file.length()
+        return "База сжата: ${before / 1048576} МБ → ${after / 1048576} МБ"
+    }
+
     companion object {
         // Раньше версия схемы никогда не поднималась после первого релиза,
         // поэтому fallbackToDestructiveMigration() не успевал проявить себя

@@ -64,6 +64,7 @@ class EpgProgramRepository(
     suspend fun cleanupOutsideWindow() = withContext(Dispatchers.IO) {
         val cutoff = System.currentTimeMillis() - EpgWindow.pastMillis(epgProgramDao.maxCatchupDays())
         epgProgramDao.deleteOlderThan(cutoff)
+        epgProgramDao.deleteOrphans()
     }
 
     /** Сколько прошлого хранить сейчас (мс): глубина архива каналов, но не больше потолка EpgWindow. */

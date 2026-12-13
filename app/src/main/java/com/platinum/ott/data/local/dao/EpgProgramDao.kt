@@ -79,4 +79,9 @@ interface EpgProgramDao {
     // программы, которые уже полностью закончились раньше cutoffMillis.
     @Query("DELETE FROM epg_programs WHERE endTimeMillis < :cutoffMillis")
     suspend fun deleteOlderThan(cutoffMillis: Long)
+
+    // Программа каналов, которых в базе уже нет (канал удалён вместе с потоками при обновлении плейлиста): раньше
+    // такие строки лежали, пока не истечёт срок по времени, и занимали место зря.
+    @Query("DELETE FROM epg_programs WHERE channelId NOT IN (SELECT id FROM channels)")
+    suspend fun deleteOrphans(): Int
 }

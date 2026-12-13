@@ -1,6 +1,7 @@
 package com.platinum.ott.presentation.phone.screens
 
 import com.platinum.ott.ui.theme.ZenithOnSurfaceVariant
+import com.platinum.ott.navigation.navigateContent
 import com.platinum.ott.ui.theme.ZenithOnSurface
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -181,7 +182,7 @@ fun PhoneDetailScreen(movieId: String, navController: NavHostController, seriesI
                 // Карусель актёров (п.4) — как на TV, не рисуется, если пусто.
                 if (state.metadata?.cast?.isNotEmpty() == true) {
                     Spacer(Modifier.height(ZenithDimens.paddingM))
-                    CastRow(state.metadata.cast, onMemberClick = { member -> navController.navigate("person/${member.id}") })
+                    CastRow(state.metadata.cast, onMemberClick = { member -> navController.navigateContent("person/${member.id}") })
                 }
                 // "Смотрите также" (п.5) — только когда TMDB нашёл совпадение.
                 if (state.recommendations.isNotEmpty()) {
@@ -189,8 +190,8 @@ fun PhoneDetailScreen(movieId: String, navController: NavHostController, seriesI
                     RecommendationsRow(state.recommendations, onItemClick = { rec ->
                         scope.launch {
                             val foundId = viewModel.findInCatalog(rec)
-                            if (foundId != null) navController.navigate("detail/$foundId")
-                            else navController.navigate("tmdb/${if (rec.isTv) "tv" else "movie"}/${rec.tmdbId}")
+                            if (foundId != null) navController.navigateContent("detail/$foundId")
+                            else navController.navigateContent("tmdb/${if (rec.isTv) "tv" else "movie"}/${rec.tmdbId}")
                         }
                     })
                 }

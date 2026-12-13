@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -20,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import com.platinum.ott.core.InterfacePreferences
 import com.platinum.ott.core.platform.ZenithDimens
 import com.platinum.ott.presentation.screens.channels.ChannelsBrowseScreen
+import com.platinum.ott.presentation.screens.channels.LocalPanelSurfaceAlpha
 import com.platinum.ott.ui.theme.ZenithOnSurface
 import com.platinum.ott.ui.theme.ZenithShapeLarge
 import com.platinum.ott.ui.theme.ZenithSurface
@@ -62,15 +64,19 @@ fun ChannelsSidePanel(
                 .background(ZenithSurface.copy(alpha = alpha))
                 .border(1.dp, ZenithOnSurface.copy(alpha = 0.08f), ZenithShapeLarge)
         ) {
-            ChannelsBrowseScreen(
-                onBackPressed = {},
-                onPlayChannel = onPick,
-                editMode = editMode,
-                onEditModeChange = { editMode = it },
-                onAddSourceClick = {},
-                onOpenSources = {},
-                panelMode = true
-            )
+            // Окна редактора канала/категории, переименования и т.п. открываются поверх панели — берут ту же
+            // прозрачность, что и сам список (одна настройка).
+            CompositionLocalProvider(LocalPanelSurfaceAlpha provides alpha) {
+                ChannelsBrowseScreen(
+                    onBackPressed = {},
+                    onPlayChannel = onPick,
+                    editMode = editMode,
+                    onEditModeChange = { editMode = it },
+                    onAddSourceClick = {},
+                    onOpenSources = {},
+                    panelMode = true
+                )
+            }
         }
     }
 }

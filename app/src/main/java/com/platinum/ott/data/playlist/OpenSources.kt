@@ -21,6 +21,11 @@ object OpenSources {
         Entry("country_kz", "Открытые: Казахстан", "https://iptv-org.github.io/iptv/countries/kz.m3u", true)
     )
 
+    /** Каналы, которые в списке должны быть обязательно: после подключения открытых источников проверяется их наличие. */
+    val MUST_HAVE = MustHaveFinder.TARGETS.map { it.title }
+    /** Название источника, который собирается из найденных обязательных каналов. */
+    const val MUST_HAVE_LABEL = "Открытые: обязательные каналы"
+
     /** Ссылка без схемы, регистра и хвостового «/» — чтобы http/https и пробелы не мешали сравнению. */
     fun normalize(url: String): String =
         url.trim().lowercase().removePrefix("https://").removePrefix("http://").trimEnd('/')

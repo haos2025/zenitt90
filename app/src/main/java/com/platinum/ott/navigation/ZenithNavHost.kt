@@ -250,11 +250,11 @@ fun ZenithNavHost(startDestination: String, isTV: Boolean, modifier: Modifier = 
                 onNavigateToSeries = { seriesId -> navController.navigate("series/$seriesId") { popUpTo("detail/{movieId}") { inclusive = true } } },
                 // "Смотрите также" — переход на найденную по названию карточку
                 // (см. DetailViewModel.findInCatalog()/RecommendationsRow.kt).
-                onNavigateToMovie = { foundId -> navController.navigate("detail/$foundId") },
+                onNavigateToMovie = { foundId -> navController.navigateContent("detail/$foundId") },
                 // Экран актёра (подзадача 4) — CastRow.kt был осознанно
                 // некликабельным ("актёр никуда не ведёт"), теперь ведёт сюда.
-                onNavigateToPerson = { personId -> navController.navigate("person/$personId") },
-                onNavigateToTmdb = { tid, isTv -> navController.navigate("tmdb/${if (isTv) "tv" else "movie"}/$tid") }
+                onNavigateToPerson = { personId -> navController.navigateContent("person/$personId") },
+                onNavigateToTmdb = { tid, isTv -> navController.navigateContent("tmdb/${if (isTv) "tv" else "movie"}/$tid") }
             ) else PhoneDetailScreen(id, navController)
             }
         }
@@ -273,9 +273,9 @@ fun ZenithNavHost(startDestination: String, isTV: Boolean, modifier: Modifier = 
                     tmdbIsTv = isTvKind,
                     onPlayClick = {},
                     onBackPressed = { navController.popBackStack() },
-                    onNavigateToMovie = { foundId -> navController.navigate("detail/$foundId") },
-                    onNavigateToPerson = { personId -> navController.navigate("person/$personId") },
-                    onNavigateToTmdb = { t, tv -> navController.navigate("tmdb/${if (tv) "tv" else "movie"}/$t") }
+                    onNavigateToMovie = { foundId -> navController.navigateContent("detail/$foundId") },
+                    onNavigateToPerson = { personId -> navController.navigateContent("person/$personId") },
+                    onNavigateToTmdb = { t, tv -> navController.navigateContent("tmdb/${if (tv) "tv" else "movie"}/$t") }
                 ) else PhoneDetailScreen(movieId = key, navController = navController, tmdbId = tid, tmdbIsTv = isTvKind)
             }
         }
@@ -285,8 +285,8 @@ fun ZenithNavHost(startDestination: String, isTV: Boolean, modifier: Modifier = 
                 if (isTV) PersonDetailScreen(
                     personId = personId,
                     onBackPressed = { navController.popBackStack() },
-                    onNavigateToMovie = { foundId -> navController.navigate("detail/$foundId") },
-                    onNavigateToTmdb = { tid, isTv -> navController.navigate("tmdb/${if (isTv) "tv" else "movie"}/$tid") }
+                    onNavigateToMovie = { foundId -> navController.navigateContent("detail/$foundId") },
+                    onNavigateToTmdb = { tid, isTv -> navController.navigateContent("tmdb/${if (isTv) "tv" else "movie"}/$tid") }
                 ) else PhonePersonDetailScreen(personId, navController)
             }
         }
@@ -362,9 +362,9 @@ fun ZenithNavHost(startDestination: String, isTV: Boolean, modifier: Modifier = 
                     seriesId = seriesId,
                     onPlayClick = {},
                     onBackPressed = { navController.popBackStack() },
-                    onNavigateToMovie = { foundId -> navController.navigate("detail/$foundId") },
-                    onNavigateToPerson = { personId -> navController.navigate("person/$personId") },
-                    onNavigateToTmdb = { tid, isTv -> navController.navigate("tmdb/${if (isTv) "tv" else "movie"}/$tid") },
+                    onNavigateToMovie = { foundId -> navController.navigateContent("detail/$foundId") },
+                    onNavigateToPerson = { personId -> navController.navigateContent("person/$personId") },
+                    onNavigateToTmdb = { tid, isTv -> navController.navigateContent("tmdb/${if (isTv) "tv" else "movie"}/$tid") },
                     onPlayEpisode = navigateToPlayer
                 )
                 else PhoneDetailScreen(movieId = seriesId, navController = navController, seriesId = seriesId)

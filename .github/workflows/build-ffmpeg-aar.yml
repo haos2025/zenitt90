@@ -1,7 +1,7 @@
 name: Build FFmpeg audio decoder AAR (Media3 1.4.0)
 
 # Отдельная ручная сборка. НЕ трогает приложение: собирает только AAR с
-# аудио-декодерами FFmpeg (AC-3, E-AC-3, MP2) из исходников Media3 тега 1.4.0
+# аудио-декодерами FFmpeg (AC-3, E-AC-3, MPEG-аудио, AAC, DTS и др.) из исходников Media3 тега 1.4.0
 # (та же версия, что в приложении), чтобы видео-путь плеера не менялся.
 # Результат — артефакт "ffmpeg-decoder-aar" (скачать со страницы запуска).
 
@@ -9,9 +9,11 @@ on:
   workflow_dispatch:
     inputs:
       decoders:
-        description: "Декодеры FFmpeg через пробел (минимум: ac3 eac3 mp2)"
+        # ВАЖНО: Media3 для MPEG-аудио всех слоёв (audio/mpeg, mpeg-L1, mpeg-L2) ищет в FFmpeg декодер с именем «mp3»,
+        # а не «mp2» — без «mp3» в списке каналы с MP2-звуком идут без звука (ошибка «декодера audio/mpeg-L2 в нём нет»).
+        description: "Декодеры FFmpeg через пробел (минимум: ac3 eac3 mp3)"
         required: true
-        default: "ac3 eac3 mp2"
+        default: "ac3 eac3 mp3 mp2 aac dca truehd vorbis opus flac alac"
 
 env:
   MEDIA_TAG: "1.4.0"

@@ -1,6 +1,7 @@
 package com.platinum.ott.presentation.phone.screens
 
 import android.widget.Toast
+import com.platinum.ott.navigation.navigateContent
 import com.platinum.ott.presentation.components.episodeDisplayTitle
 import com.platinum.ott.presentation.components.PhoneFavoritePill
 import androidx.compose.foundation.background
@@ -212,14 +213,14 @@ fun PhoneSeriesDetail(
 
         when (tabs.getOrNull(tab)) {
             "Актёры" -> item(key = "cast") {
-                CastRow(cast, onMemberClick = { navController.navigate("person/${it.id}") })
+                CastRow(cast, onMemberClick = { navController.navigateContent("person/${it.id}") })
             }
             "Похожие" -> item(key = "recs") {
                 RecommendationsRow(state.recommendations, onItemClick = { rec ->
                     scope.launch {
                         val foundId = viewModel.findInCatalog(rec)
-                        if (foundId != null) navController.navigate("detail/$foundId")
-                        else navController.navigate("tmdb/${if (rec.isTv) "tv" else "movie"}/${rec.tmdbId}")
+                        if (foundId != null) navController.navigateContent("detail/$foundId")
+                        else navController.navigateContent("tmdb/${if (rec.isTv) "tv" else "movie"}/${rec.tmdbId}")
                     }
                 })
             }
