@@ -48,8 +48,8 @@ class EpgProgramRepository(
             EpgProgramEntity(
                 id = "$channelId:${p.startTimeMillis + shiftMillis}",
                 channelId = channelId,
-                title = p.title,
-                description = p.description,
+                title = EpgWindow.clampTitle(p.title),
+                description = EpgWindow.clampDescription(p.description),
                 startTimeMillis = p.startTimeMillis + shiftMillis,
                 endTimeMillis = p.endTimeMillis + shiftMillis
             )
@@ -62,9 +62,17 @@ class EpgProgramRepository(
     // (getForChannelInRange) и так не покажет то, что вне окна, лишняя
     // чистка на каждый запрос была бы избыточной работой с БД.
     suspend fun cleanupOutsideWindow() = withContext(Dispatchers.IO) {
-        val cutoff = System.currentTimeMillis() - EpgWindow.pastMillis(epgProgramDao.maxCatchupDays())
-        epgProgramDao.deleteOlderThan(cutoff)
+        val now = System.currentTimeMillis()
+        // Сначала по глубине архива каждого канала (нет архива — 2 ч, архив 1 сутки — сутки и т. д.), затем общий потолок.
+        epgProgramDao.deleteStartingAfter(now + EpgWindow.FUTURE_MS)
+        for (days in 0 until EpgWindow.MAX_PAST_DAYS) epgProgramDao.deleteOlderForArchiveUpTo(now - EpgWindow.pastMillis(days), days)
+        epgProgramDao.deleteOlderThan(now - EpgWindow.pastMillis(epgProgramDao.maxCatchupDays()))
         epgProgramDao.deleteOrphans()
+    }
+
+    /** Глубина архива по каналам (только у каналов с архивом) — чтобы прошлую программу хранить по-разному. */
+    suspend fun catchupDaysByChannel(): Map<String, Int> = withContext(Dispatchers.IO) {
+        epgProgramDao.catchupByChannel().associate { it.channelId to it.days }
     }
 
     /** Сколько прошлого хранить сейчас (мс): глубина архива каналов, но не больше потолка EpgWindow. */

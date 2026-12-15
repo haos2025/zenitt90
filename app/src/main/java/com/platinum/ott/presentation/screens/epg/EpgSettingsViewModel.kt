@@ -6,7 +6,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import com.platinum.ott.core.SessionGraph
+import androidx.lifecycle.viewModelScope
 import com.platinum.ott.data.repository.EpgStatus
+import com.platinum.ott.data.repository.EpgWindow
+import kotlinx.coroutines.launch
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.StateFlow
 import java.text.SimpleDateFormat
@@ -26,6 +29,25 @@ class EpgSettingsViewModel @Inject constructor(
     val status: StateFlow<EpgStatus> = sessionGraph.playlistSourceRepository.epgStatus
 
     fun refresh() = sessionGraph.playlistSourceRepository.startEpgRefresh()
+
+    init {
+        // Итог последнего обновления мог устареть (программу загрузила фоновая задача): счётчики берём из базы.
+        viewModelScope.launch { sessionGraph.playlistSourceRepository.refreshEpgStats() }
+    }
+
+    // Окно хранения программы: вперёд — часы, назад — предел суток (0 = только 2 часа). По умолчанию минимум без пропусков.
+    var futureHours by mutableStateOf(EpgWindow.futureHours); private set
+    var pastDays by mutableStateOf(EpgWindow.pastDaysCap); private set
+    fun changeFuture(delta: Int) {
+        val opts = EpgWindow.FUTURE_OPTIONS_H
+        val i = (opts.indexOf(futureHours).takeIf { it >= 0 } ?: opts.indexOf(EpgWindow.DEFAULT_FUTURE_H)) + delta
+        futureHours = opts[i.coerceIn(0, opts.lastIndex)]
+        sessionGraph.playlistSourceRepository.setEpgFutureHours(futureHours)
+    }
+    fun changePast(delta: Int) {
+        pastDays = (pastDays + delta).coerceIn(0, EpgWindow.MAX_PAST_DAYS)
+        sessionGraph.playlistSourceRepository.setEpgPastDays(pastDays)
+    }
 
     // Политика каналов (ChannelPolicy): автоскрытие нерусских, страны СНГ, пропуск EPG для лишних каналов.
     private val policy get() = sessionGraph.channelPolicy
@@ -52,6 +74,13 @@ class EpgSettingsViewModel @Inject constructor(
 
 internal fun shiftLabel(h: Int) = if (h == 0) "нет" else if (h > 0) "+$h ч" else "$h ч"
 internal const val HINT_SHIFT = "Если передачи идут не в то время (часовой пояс провайдера) — сдвиньте программу. Применяется при следующем нажатии «Обновить сейчас»."
+
+internal fun futureLabel(h: Int) = "$h ч"
+internal fun pastLabel(d: Int) = if (d <= 0) "2 ч (минимум)" else if (d == 1) "1 сутки" else "$d сут."
+internal const val HINT_WINDOW =
+    "Вперёд: 24 ч — минимум без пропусков (программа обновляется раз в 12 ч). Назад: «2 ч» — минимум; 1–3 суток нужны, чтобы в списке «Программа» " +
+        "были прошедшие передачи для архива (у канала — не глубже его архива). Чем меньше, тем меньше места занимает база. " +
+        "Лишнее стирается сразу; чтобы подгрузить больше, нажмите «Обновить сейчас»."
 
 internal fun onOff(v: Boolean) = if (v) "вкл" else "выкл"
 internal const val HINT_POLICY =
@@ -84,8 +113,19 @@ internal fun epgHeadline(s: EpgStatus): String = when {
     s.running -> "Идёт загрузка…"
     s.ok == null -> "Ещё не запускалось"
     s.ok == true -> "Обновлено ${epgTime(s.finishedAt)}"
+    // Новую программу получить не удалось, но прежняя в базе есть и работает: это не «ошибка», а отложенное обновление.
+    s.channelsWithEpg > 0 -> "Обновить не удалось (${epgTime(s.finishedAt)}) — действует ранее загруженная программа"
     else -> "Не удалось обновить (${epgTime(s.finishedAt)})"
 }
+
+private val PROBLEM_WORDS = listOf(
+    "таймаут", "HTTP", "DNS", "оборван", "устарел", "не найден", "ошибка", "повреждён", "памяти", "не отвечает",
+    "доступ запрещён", "не нашлось", "нет передач", "не удалось", "Ошибка", "прервано"
+)
+
+/** Строки журнала с причинами сбоев (для показа сразу под статусом, чтобы не искать в длинном журнале). */
+internal fun epgProblems(s: EpgStatus): List<String> =
+    if (s.running) emptyList() else s.lines.filter { l -> PROBLEM_WORDS.any { l.contains(it) } && !l.startsWith("Программу получить") && !l.startsWith("Готово") }.takeLast(4)
 
 internal fun epgSummary(s: EpgStatus): String? =
     if (s.running || s.ok == null) null
@@ -93,7 +133,10 @@ internal fun epgSummary(s: EpgStatus): String? =
 
 /** Подсказка, что делать, если программы нет ни у одного канала или загрузка не удалась. */
 internal fun epgAdvice(s: EpgStatus): String? =
-    if (!s.running && s.ok != null && (s.ok == false || s.channelsWithEpg == 0))
+    if (!s.running && s.ok == false && s.channelsWithEpg > 0)
+        "Источник программы сейчас недоступен или отдал неполный файл (причины — выше и в журнале). Ранее загруженная программа продолжает работать; " +
+            "фоновое обновление повторится само (раз в 12 ч и при входе в каналы), либо нажмите «Обновить сейчас»."
+    else if (!s.running && s.ok != null && (s.ok == false || s.channelsWithEpg == 0))
         "Программа сопоставляется с каналами по tvg-id или по названию. Если в журнале «в плейлисте нет адреса программы (url-tvg)», " +
             "у источника нет своей программы — тогда берутся запасные адреса. Если файл получен, но «сопоставлено по id 0, по названию 0», " +
             "названия или tvg-id каналов не совпадают с теми, что в файле программы. Пришлите этот журнал — по нему видно, что именно не сошлось."

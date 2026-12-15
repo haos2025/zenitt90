@@ -62,6 +62,14 @@ class SettingsViewModel @Inject constructor(
         _volumeLevel.value = next
     }
 
+    // Список каналов: где встаёт список при входе в категорию (с начала / на последний просмотренный).
+    private val _categoryEntry = MutableStateFlow(com.platinum.ott.core.CategoryEntry.mode(context))
+    val categoryEntry: StateFlow<Int> = _categoryEntry
+    fun setCategoryEntry(mode: Int) {
+        com.platinum.ott.core.CategoryEntry.setMode(appContext, mode)
+        _categoryEntry.value = mode
+    }
+
     private val _subsByDefault = MutableStateFlow(subtitlePrefs.getShowByDefault())
     val subsByDefault: StateFlow<Boolean> = _subsByDefault
     fun setSubsByDefault(enabled: Boolean) { subtitlePrefs.setShowByDefault(enabled); _subsByDefault.value = enabled }

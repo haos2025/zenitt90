@@ -372,6 +372,14 @@ private fun CategoryPage(
                     com.platinum.ott.ui.theme.TvLayout.entries.indexOf(appearance.tvLayout)
                 ) { viewModel.setTvLayout(com.platinum.ott.ui.theme.TvLayout.entries[it]) }
                 SettingsDivider()
+                // Листание категорий стрелками и смена поиска всегда показывают список с начала; настройка — для входа по OK/«Вправо».
+                val categoryEntry by viewModel.categoryEntry.collectAsStateWithLifecycle()
+                OptionRow(
+                    "Каналы: позиция списка при входе в категорию",
+                    com.platinum.ott.core.CategoryEntry.modeTitles,
+                    categoryEntry
+                ) { viewModel.setCategoryEntry(it) }
+                SettingsDivider()
                 NavRow(
                     if (confirmReset) "Нажмите ещё раз — сбросить" else "Сбросить внешний вид",
                     "Размер, акцент и картинки вернутся к исходным",

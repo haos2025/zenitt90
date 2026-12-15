@@ -2,6 +2,7 @@ package com.platinum.ott.presentation.screens.player
 
 import com.platinum.ott.ui.theme.ZenithOnSurface
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -28,13 +29,18 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.coerceAtLeast
+import androidx.compose.ui.unit.coerceIn
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
@@ -150,11 +156,20 @@ fun PlayerController(
                     LiveNowNext(liveInfo)
                 } else {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(formatTime(currentPositionMs), style = MaterialTheme.typography.labelLarge, color = ZenithOnSurface.copy(alpha = 0.85f))
+                        // Когда фокус на полосе, время белое и жирное — так сразу видно, что управление «на видео».
+                        Text(
+                            formatTime(currentPositionMs), style = MaterialTheme.typography.labelLarge,
+                            color = if (videoSelected) Color.White else ZenithOnSurface.copy(alpha = 0.85f),
+                            fontWeight = if (videoSelected) FontWeight.Bold else null
+                        )
                         Spacer(Modifier.width(ZenithDimens.paddingM))
                         ProgressBar(currentPositionMs, bufferedPositionMs, durationMs, isActive = isSeekActive, emphasized = videoSelected, modifier = Modifier.weight(1f))
                         Spacer(Modifier.width(ZenithDimens.paddingM))
-                        Text(formatTime(durationMs), style = MaterialTheme.typography.labelLarge, color = ZenithOnSurface.copy(alpha = 0.5f))
+                        Text(
+                            formatTime(durationMs), style = MaterialTheme.typography.labelLarge,
+                            color = if (videoSelected) Color.White.copy(alpha = 0.85f) else ZenithOnSurface.copy(alpha = 0.5f),
+                            fontWeight = if (videoSelected) FontWeight.Bold else null
+                        )
                     }
                 }
 
@@ -294,20 +309,44 @@ private fun SquareButton(icon: ImageVector, contentDescription: String, selected
     }
 }
 
+/**
+ * Полоса прогресса. Фокус на ней (управление «на видео») должен быть виден с дивана: полоса толще и ярче, на ней
+ * появляется белый бегунок, при перемотке — ещё толще, а бегунок с цветным ободком. Высота по состояниям:
+ * 6 dp в покое → 14 dp в фокусе → 18 dp при перемотке (раньше 5 → 8 → 12).
+ */
 @Composable
 private fun ProgressBar(currentMs: Long, bufferedMs: Long, durationMs: Long, isActive: Boolean, emphasized: Boolean = false, modifier: Modifier = Modifier) {
     val progress = if (durationMs > 0L) (currentMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
-    // 5dp в покое → 8dp, когда выделена полоса (управление «на видео») → 12dp при перемотке.
+    val focus = isActive || emphasized
     val height by animateDpAsState(
-        targetValue = if (isActive) 12.dp else if (emphasized) 8.dp else 5.dp,
+        targetValue = if (isActive) 18.dp else if (emphasized) 14.dp else 6.dp,
         animationSpec = tween(durationMillis = ZenithDurationShort, easing = ZenithEasingStandard),
         label = "tvProgressBarHeight"
     )
-    Box(modifier = modifier.fillMaxWidth().height(14.dp), contentAlignment = Alignment.CenterStart) {
-        Box(Modifier.fillMaxWidth().height(height).clip(ZenithShapePill).background(ZenithOnSurface.copy(alpha = 0.2f))) {
+    val knobSize by animateDpAsState(
+        targetValue = if (isActive) 32.dp else if (emphasized) 24.dp else 0.dp,
+        animationSpec = tween(durationMillis = ZenithDurationShort, easing = ZenithEasingStandard),
+        label = "tvProgressKnob"
+    )
+    val primary = MaterialTheme.colorScheme.primary
+    val fillColor by animateColorAsState(
+        targetValue = if (focus) lerp(primary, Color.White, 0.22f) else primary,
+        animationSpec = tween(durationMillis = ZenithDurationShort, easing = ZenithEasingStandard),
+        label = "tvProgressFill"
+    )
+    BoxWithConstraints(modifier = modifier.fillMaxWidth().height(36.dp), contentAlignment = Alignment.CenterStart) {
+        val trackWidth = maxWidth
+        Box(Modifier.fillMaxWidth().height(height).clip(ZenithShapePill).background(ZenithOnSurface.copy(alpha = if (focus) 0.28f else 0.2f))) {
             val buffered = if (durationMs > 0L) (bufferedMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
             if (buffered > progress) Box(Modifier.fillMaxWidth(buffered).fillMaxHeight().background(ZenithOnSurface.copy(alpha = 0.32f)))
-            Box(Modifier.fillMaxWidth(progress).fillMaxHeight().background(MaterialTheme.colorScheme.primary))
+            Box(Modifier.fillMaxWidth(progress).fillMaxHeight().background(fillColor))
+        }
+        if (knobSize > 0.5.dp) {
+            val x = (trackWidth * progress - knobSize / 2).coerceIn(0.dp, (trackWidth - knobSize).coerceAtLeast(0.dp))
+            Box(
+                Modifier.offset(x = x).size(knobSize).shadow(6.dp, CircleShape).clip(CircleShape).background(Color.White)
+                    .then(if (isActive) Modifier.border(4.dp, primary, CircleShape) else Modifier)
+            )
         }
     }
 }

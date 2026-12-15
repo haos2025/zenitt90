@@ -3,6 +3,9 @@ package com.platinum.ott.data.local.dao
 import androidx.room.*
 import com.platinum.ott.data.local.entity.ChannelStreamEntity
 
+/** Только поля потока, нужные для списка каналов (без адресов и заголовков) — чтение базы заметно легче. */
+data class ChannelStreamLite(val channelId: String, val sourceId: String, val rawTitle: String?, val lastCheckStatus: String, val catchupDays: Int)
+
 @Dao
 interface ChannelStreamDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -32,6 +35,21 @@ interface ChannelStreamDao {
     // Kotlin-стороне, в ChannelRepository.
     @Query("SELECT * FROM channel_streams WHERE channelId IN (:channelIds) ORDER BY priority ASC")
     suspend fun getByChannelIds(channelIds: List<String>): List<ChannelStreamEntity>
+
+    @Query("SELECT channelId, sourceId, rawTitle, lastCheckStatus, catchupDays FROM channel_streams WHERE channelId IN (:channelIds) ORDER BY priority ASC")
+    suspend fun getLiteByChannelIds(channelIds: List<String>): List<ChannelStreamLite>
+
+    // Выключенные источники («Источники» → переключатель): их каналы не показываются, не воспроизводятся и не проверяются.
+    @Query("SELECT id FROM playlist_sources WHERE enabled = 0")
+    suspend fun disabledSourceIds(): List<String>
+
+    // Каналы, у которых ВСЕ ссылки принадлежат выключенным источникам (есть хотя бы одна ссылка и ни одной от включённого).
+    // Канал, который есть и у включённого источника, остаётся. Канал вовсе без ссылок сюда не попадает (как и раньше).
+    @Query(
+        "SELECT DISTINCT channelId FROM channel_streams WHERE sourceId IN (SELECT id FROM playlist_sources WHERE enabled = 0) " +
+            "AND channelId NOT IN (SELECT channelId FROM channel_streams WHERE sourceId NOT IN (SELECT id FROM playlist_sources WHERE enabled = 0))"
+    )
+    suspend fun unavailableChannelIds(): List<String>
 
     @Query("SELECT * FROM channel_streams WHERE sourceId = :sourceId")
     suspend fun getBySourceId(sourceId: String): List<ChannelStreamEntity>

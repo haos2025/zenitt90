@@ -92,7 +92,11 @@ object M3uPlaylistParser {
     fun parseEntries(raw: String): List<ParsedEntry> = parseEntries(java.io.StringReader(raw))
 
     /** Потоковый разбор файла построчно: большой плейлист (десятки МБ) не держится в памяти строкой и списком строк. */
-    fun parseEntries(file: java.io.File): List<ParsedEntry> = file.bufferedReader().use { parseEntries(it) }
+    fun parseEntries(file: java.io.File): List<ParsedEntry> = openReader(file).use { parseEntries(it) }
+
+    /** Файл читается построчно; сжатый (.gz) — через распаковку на лету. */
+    private fun openReader(file: java.io.File): java.io.BufferedReader =
+        if (file.name.endsWith(".gz")) java.util.zip.GZIPInputStream(file.inputStream(), 64 * 1024).bufferedReader() else file.bufferedReader()
 
     fun parseEntries(input: java.io.Reader): List<ParsedEntry> {
         val reader = input as? java.io.BufferedReader ?: java.io.BufferedReader(input, 64 * 1024)
@@ -214,7 +218,7 @@ object M3uPlaylistParser {
      * расширение парсинга, не архитектурное решение.
      */
     /** То же, для файла: читает только начало (шапка «#EXTM3U …» стоит в первых строках). */
-    fun parseEpgUrl(file: java.io.File): String? = file.bufferedReader().use { r ->
+    fun parseEpgUrl(file: java.io.File): String? = openReader(file).use { r ->
         val head = StringBuilder()
         var n = 0
         while (n < 20) {

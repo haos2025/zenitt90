@@ -64,12 +64,16 @@ class ErrorLogViewModel @Inject constructor(
         _state.value = _state.value.copy(notice = if (ok) "Скопировано в буфер обмена (последние 80 записей)" else "Не удалось скопировать")
     }
 
-    /** В файл zenith_log.txt в папке приложения: Android/data/com.platinum.ott/files — доступен по USB и файловым менеджером. */
+    /** В файл zenith_log.txt в общую папку «Документы/Zenith» (запасной путь — папка приложения). */
     fun export() {
         viewModelScope.launch {
-            val f = withContext(Dispatchers.IO) { AppLog.exportFile(context) }
+            val r = withContext(Dispatchers.IO) { AppLog.export(context) }
             _state.value = _state.value.copy(
-                notice = if (f != null) "Сохранено: Android/data/${context.packageName}/files/${f.name}" else "Не удалось сохранить файл"
+                notice = when {
+                    r == null -> "Не удалось сохранить файл"
+                    r.publicFolder -> "Сохранено: ${r.shown} (во внутренней памяти, папка «Документы»)"
+                    else -> "В «Документы» записать не удалось. Сохранено: ${r.shown} (видно по USB с компьютера)"
+                }
             )
         }
     }

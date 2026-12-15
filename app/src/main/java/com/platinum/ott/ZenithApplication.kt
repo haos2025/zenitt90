@@ -56,7 +56,10 @@ class ZenithApplication : Application(), ImageLoaderFactory, Configuration.Provi
         // запросит — обычно HomeViewModel, т.к. Home стартовый экран), явный
         // init()-вызов здесь больше не нужен.
         com.platinum.ott.core.AppLog.init(this)
+        // Сторож главного потока: при зависании дольше 3 с пишет в журнал, какой код его держит.
+        com.platinum.ott.core.MainThreadWatchdog.start()
         com.platinum.ott.core.PlaybackPrefs.init(this)
+        com.platinum.ott.data.repository.EpgWindow.load(this)
         setupCrashHandler()
         reportLastCrash()
         // Раньше ни канал уведомлений не создавался, ни воркер не ставился
@@ -75,6 +78,17 @@ class ZenithApplication : Application(), ImageLoaderFactory, Configuration.Provi
             SeriesUpdateWorker.enqueue(this@ZenithApplication)
             ChannelHealthCheckWorker.enqueue(this@ZenithApplication)
             EpgCleanupWorker.enqueue(this@ZenithApplication)
+            // Один раз после обновления: сразу применить сокращение хранилища (прошлая программа по каналам, сжатие плейлистов, база).
+            getSharedPreferences("storage_trim", MODE_PRIVATE).let { p ->
+                if (!p.getBoolean("v1_done", false)) {
+                    EpgCleanupWorker.runOnce(this@ZenithApplication)
+                    p.edit().putBoolean("v1_done", true).apply()
+                } else if (!p.getBoolean("v2_epg_window", false)) {
+                    // Окно EPG стало настраиваемым (по умолчанию 24 ч вперёд, 2 ч назад): лишнее стираем один раз.
+                    EpgCleanupWorker.runOnce(this@ZenithApplication)
+                }
+                p.edit().putBoolean("v2_epg_window", true).apply()
+            }
             // Размеры базы и папок — одной пачкой в журнал («Настройки → Журнал ошибок», тег «База»): видно, что именно растёт.
             runCatching {
                 com.platinum.ott.data.local.ZenithDatabase.getInstance(this@ZenithApplication)
@@ -137,7 +151,7 @@ class ZenithApplication : Application(), ImageLoaderFactory, Configuration.Provi
         .diskCache {
             DiskCache.Builder()
                 .directory(cacheDir.resolve("poster_cache"))
-                .maxSizeBytes(250L * 1024 * 1024) // 250 МБ на диске — постеры не перекачиваются каждый запуск
+                .maxSizeBytes(64L * 1024 * 1024) // 64 МБ на диске (было 250): самые нужные постеры остаются, лишнее вытесняется
                 .build()
         }
         .build()
@@ -167,8 +181,12 @@ class ZenithApplication : Application(), ImageLoaderFactory, Configuration.Provi
             val lastReported = prefs.getLong("last_reported", 0L)
             var newest = lastReported
             val sb = StringBuilder()
+            // Обычное завершение фонового процесса системой (сигнал 9 у приложения в кэше/фоне — так Android освобождает
+            // память) — не авария: пишем в журнал как справку, а не как предупреждение.
+            var hasProblem = false
             val latest = File(filesDir, "crash_logs").listFiles()?.maxByOrNull { it.lastModified() }
             if (latest != null && latest.lastModified() > lastReported) {
+                hasProblem = true
                 sb.append("JAVA CRASH ").append(latest.name).append('\n')
                     .append(latest.readText().take(3500)).append('\n')
                 newest = maxOf(newest, latest.lastModified())
@@ -184,6 +202,7 @@ class ZenithApplication : Application(), ImageLoaderFactory, Configuration.Provi
                                     info.importance <= 100 -> "на экране"
                                     info.importance <= 125 -> "foreground-сервис"
                                     info.importance <= 200 -> "виден"
+                                    info.importance <= 230 -> "заметен (например, окно системы поверх приложения)"
                                     info.importance <= 300 -> "сервис"
                                     info.importance < 1000 -> "фон/кэш"
                                     else -> "уже не запущен"
@@ -192,7 +211,16 @@ class ZenithApplication : Application(), ImageLoaderFactory, Configuration.Provi
                             .append(" pss_mb=").append(info.pss / 1024).append(" rss_mb=").append(info.rss / 1024)
                             .append('\n')
                         newest = maxOf(newest, info.timestamp)
-                        com.platinum.ott.core.AppLog.w("Система", "Прошлый запуск завершён: reason=${info.reason} (${exitReasonName(info.reason)}), ${info.description ?: "без описания"}, rss=${info.rss / 1024} МБ")
+                        val routine = (info.reason == 2 || info.reason == 3) && info.importance >= 400
+                        if (!routine) hasProblem = true
+                        val exitText = "Прошлый запуск завершён: reason=${info.reason} (${exitReasonName(info.reason)}), ${info.description ?: "без описания"}, rss=${info.rss / 1024} МБ" +
+                            if (routine) " — штатно: система освободила память, пока приложение было в фоне" else ""
+                        if (routine) com.platinum.ott.core.AppLog.i("Система", exitText)
+                        else com.platinum.ott.core.AppLog.w("Система", exitText)
+                        // ANR: система сохраняет стеки потоков в момент зависания — достаём стек главного потока.
+                        if (info.reason == 6) anrMainStack(info)?.let {
+                            com.platinum.ott.core.AppLog.w("Система", "ANR: что делал главный поток в момент зависания:\n$it")
+                        }
                     }
                 }
                 // Та же причина уходит в логи Render с первым запросом следующей сессии (поле ex),
@@ -210,7 +238,9 @@ class ZenithApplication : Application(), ImageLoaderFactory, Configuration.Provi
             prefs.edit().putLong("last_reported", newest).apply()
             // Буфер обмена не трогаем (на ТВ он не нужен и мешал): отчёт остаётся в журнале приложения
             // («Настройки → Журнал ошибок»), а при желании его можно скопировать там кнопкой вручную.
-            com.platinum.ott.core.AppLog.w("Система", "Отчёт о прошлой аварии:\n" + sb.toString().trim().take(3500))
+            val report = "Отчёт о прошлом завершении:\n" + sb.toString().trim().take(3500)
+            if (hasProblem) com.platinum.ott.core.AppLog.w("Система", "Отчёт о прошлой аварии:\n" + sb.toString().trim().take(3500))
+            else com.platinum.ott.core.AppLog.i("Система", report)
         } catch (_: Exception) {}
     }
 
@@ -227,6 +257,25 @@ class ZenithApplication : Application(), ImageLoaderFactory, Configuration.Provi
             .take(files.size - MAX_CRASH_LOGS)
             .forEach { it.delete() }
     }
+
+    /** Стек главного потока из трассы ANR (Android 11+): строки от «"main"» до пустой строки, не больше 45. */
+    @android.annotation.TargetApi(Build.VERSION_CODES.R)
+    private fun anrMainStack(info: android.app.ApplicationExitInfo): String? = try {
+        info.traceInputStream?.bufferedReader()?.use { r ->
+            val out = ArrayList<String>()
+            var inMain = false
+            for (line in r.lineSequence()) {
+                if (!inMain) {
+                    if (line.startsWith("\"main\"")) { inMain = true; out += line.trim() }
+                } else {
+                    if (line.isBlank()) break
+                    out += line.trim()
+                    if (out.size >= 45) break
+                }
+            }
+            if (out.isEmpty()) null else out.joinToString("\n")
+        }
+    } catch (_: Throwable) { null }
 
     private fun exitReasonName(reason: Int) = when (reason) {
         2 -> "сигнал"; 3 -> "нехватка памяти"; 4 -> "сбой Java"; 5 -> "сбой native"; 6 -> "не отвечал (ANR)"; 7 -> "ошибка запуска"; else -> "прочее"

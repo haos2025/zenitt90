@@ -71,6 +71,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import coil.compose.AsyncImage
 import com.platinum.ott.core.platform.safeRequestFocus
 import androidx.compose.runtime.*
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -114,6 +115,20 @@ private const val KEY_CATEGORY = "last_category"
 private const val KEY_LAYOUT = "layout_mode"
 // Последний открытый в плеере канал (пишет PlayerViewModel) — при входе в список фокус ставится на него.
 private const val KEY_LAST = "last_channel_id"
+// Последний просмотренный канал по каждой категории: {"Новости":"ch_12", …} — для режима «Последний просмотренный».
+private const val KEY_CAT_LAST = "category_last_channels"
+// Панель категорий свёрнута пользователем (OK/«Вправо» на категории) — при следующем входе на экран остаётся свёрнутой.
+private const val KEY_CATS_COLLAPSED = "categories_collapsed"
+private fun readCategoryLast(prefs: android.content.SharedPreferences): org.json.JSONObject =
+    try { org.json.JSONObject(prefs.getString(KEY_CAT_LAST, null) ?: "{}") } catch (_: Exception) { org.json.JSONObject() }
+private fun writeCategoryLast(prefs: android.content.SharedPreferences, category: String, id: String) {
+    val o = readCategoryLast(prefs)
+    if (o.optString(category, "") == id) return
+    o.put(category, id)
+    // Не растёт бесконечно: самые старые записи вытесняются.
+    while (o.length() > 300) o.remove(o.keys().next())
+    prefs.edit().putString(KEY_CAT_LAST, o.toString()).apply()
+}
 private val NO_CATEGORY = HiddenChannelsStore.NO_CATEGORY
 
 /** Номер канала как на экране «001»: до трёх знаков с нулями, длиннее — как есть. */
@@ -206,7 +221,9 @@ fun ChannelsBrowseScreen(
     fun toggleSpecial(id: String) { specialIds = specialStore.toggle(id) }
     val appearance = LocalAppearance.current
     // Панель категорий: OK/«Вправо» на категории прячет её, «Влево» у левого края каналов — возвращает.
-    var categoriesVisible by remember { mutableStateOf(true) }
+    // Состояние запоминается: раньше при каждом входе на экран (и после возврата из плеера) панель раскрывалась заново,
+    // хотя пользователь её свернул. «Влево» у края каналов раскрывает её и это тоже запоминается.
+    var categoriesVisible by remember { mutableStateOf(panelMode || !prefs.getBoolean(KEY_CATS_COLLAPSED, false)) }
     var focusCategoriesRequest by remember { mutableIntStateOf(0) }
     val selectedCatRequester = remember { FocusRequester() }
     // Режим «захвата»: канал двигают стрелками; [grabOrigin] — место до захвата (для отмены).
@@ -277,6 +294,11 @@ fun ChannelsBrowseScreen(
     // Плитка, на которую встаёт начальный фокус: последний просмотренный канал или первая.
     var startIndex by remember { mutableIntStateOf(-1) }
     var focusedId by remember { mutableStateOf<String?>(null) }
+    // В какой категории был этот канал с фокусом (чтобы при возврате «Влево → Вправо» вернуться на тот же канал).
+    var focusedChannelCategory by remember { mutableStateOf<String?>(null) }
+    // Что было в фокусе на каналах в момент входа в категорию (запоминается до того, как фокус сдвинется).
+    var entryBackId by remember { mutableStateOf<String?>(null) }
+    var entryBackCategory by remember { mutableStateOf<String?>(null) }
     // Фокус сейчас на категории (в панели сведений — сводка по ней) или на канале (передача сейчас/далее).
     var focusOnCategory by remember { mutableStateOf(false) }
 
@@ -324,12 +346,13 @@ fun ChannelsBrowseScreen(
     }
     // Поиск по названию (понимает транслитерацию: «sts» находит «СТС», «матч» — «Match TV») или по номеру канала.
     // Пока считается новый результат — на экране остаётся прежний список (без пустых кадров и зависаний).
-    val searchResult by produceState(initialValue = categoryVisible, categoryVisible, appliedQuery, listPlaces) {
+    // Результат хранит, для какого списка категории и запроса он посчитан — по этому видно, не «устарел» ли он.
+    val searchPair by produceState(initialValue = Triple(categoryVisible, "", categoryVisible), categoryVisible, appliedQuery, listPlaces) {
         val q = appliedQuery.trim()
         if (q.isEmpty()) {
-            value = categoryVisible
+            value = Triple(categoryVisible, q, categoryVisible)
         } else {
-            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            val found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                 val digitsOnly = q.all { c -> c.isDigit() }
                 val numPrefix = q.trimStart('0').ifEmpty { "0" }
                 categoryVisible.filter {
@@ -337,8 +360,12 @@ fun ChannelsBrowseScreen(
                         (digitsOnly && (listPlaces?.get(it.id) ?: it.channelNumber).toString().startsWith(numPrefix))
                 }
             }
+            value = Triple(categoryVisible, q, found)
         }
     }
+    val searchResult = searchPair.third
+    // Список на экране уже соответствует выбранной категории и запросу (а не прежнему, пока идёт фоновый отбор).
+    val listFresh = appliedQuery.isBlank() || (searchPair.first === categoryVisible && searchPair.second == appliedQuery.trim())
     val baseVisible = if (appliedQuery.isBlank()) categoryVisible else searchResult
     // Что рисуем: во время (и сразу после) захвата — порядок из памяти, иначе — порядок из базы.
     val visibleChannels = remember(baseVisible, grabOrder) {
@@ -368,6 +395,7 @@ fun ChannelsBrowseScreen(
     LaunchedEffect(focusCategoriesRequest) {
         if (focusCategoriesRequest > 0) {
             categoriesVisible = true
+            if (!panelMode) prefs.edit().putBoolean(KEY_CATS_COLLAPSED, false).apply()
             withFrameNanos { }
             // Выбранная категория может быть прокручена за экран (ленивый список) — показываем её до запроса фокуса.
             try {
@@ -378,13 +406,58 @@ fun ChannelsBrowseScreen(
             selectedCatRequester.safeRequestFocus()
         }
     }
-    // Фокус на каналы: всегда на ПЕРВЫЙ канал выбранной категории (после смены категории список прокручен в начало).
+    // Фокус на каналы после входа в категорию. Куда именно:
+    //  1) вернулись в ту же категорию, из которой ушли с каналов («Влево», затем «Вправо») — на тот же канал;
+    //  2) режим «Последний просмотренный» (Настройки → Внешний вид) — на канал, который вы смотрели в этой категории;
+    //  3) иначе — на первый канал (список показан с начала).
+    // Индекс канала, на который встаёт список в режиме «Последний просмотренный»: последний просмотренный вообще
+    // (если он в этой категории), иначе последний, который смотрели именно в ней; нет такого — 0 (с начала).
+    fun entryTargetIndex(list: List<ChannelUiItem>, category: String): Int {
+        val last = prefs.getString(KEY_LAST, null)
+        val id = if (last != null && list.any { it.id == last }) last
+        else readCategoryLast(prefs).optString(category, "").takeIf { rid -> rid.isNotEmpty() && list.any { it.id == rid } }
+        return if (id == null) 0 else list.indexOfFirst { it.id == id }.coerceAtLeast(0)
+    }
     var focusChannelsRequest by remember { mutableIntStateOf(0) }
     val visibleNow by rememberUpdatedState(visibleChannels)
+    val listFreshNow by rememberUpdatedState(listFresh)
+    val selectedCategoryNow by rememberUpdatedState(selectedCategory)
+    fun gridKey(i: Int, id: String): String = if (editMode || grabOrder != null) id else "${i}_$id"
     LaunchedEffect(focusChannelsRequest) {
         if (focusChannelsRequest > 0) {
-            // Ждём, пока сетка пересоберётся под новую категорию: раньше фокус запрашивался до этого и терялся.
-            repeat(3) { withFrameNanos { } }
+            withFrameNanos { }
+            // Ждём факт, а не «несколько кадров»: отбор для новой категории/запроса закончен (не дольше 1,5 с).
+            kotlinx.coroutines.withTimeoutOrNull(1_500L) {
+                androidx.compose.runtime.snapshotFlow { listFreshNow }.first { it }
+            }
+            val list = visibleNow
+            var target = 0
+            if (list.isNotEmpty()) {
+                val backId = entryBackId
+                val back = if (backId != null && entryBackCategory == selectedCategoryNow) list.indexOfFirst { it.id == backId } else -1
+                if (back >= 0) {
+                    target = back
+                } else if (appliedQuery.isBlank() && com.platinum.ott.core.CategoryEntry.mode(context) == com.platinum.ott.core.CategoryEntry.MODE_LAST) {
+                    target = entryTargetIndex(list, selectedCategoryNow)
+                }
+            }
+            startIndex = if (target > 0) target else -1
+            if (target > 0) {
+                try { gridState.scrollToItem(target) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { }
+            }
+            // Сетка показывает нужное место: начало списка либо плитку-цель (не дольше 1,5 с, чтобы не зависнуть).
+            kotlinx.coroutines.withTimeoutOrNull(1_500L) {
+                androidx.compose.runtime.snapshotFlow {
+                    val l = visibleNow
+                    val items = gridState.layoutInfo.visibleItemsInfo
+                    l.isEmpty() || if (target > 0) {
+                        target < l.size && items.any { it.key == gridKey(target, l[target].id) }
+                    } else {
+                        items.firstOrNull()?.key == gridKey(0, l.first().id)
+                    }
+                }.first { it }
+            }
+            repeat(2) { withFrameNanos { } }
             if (visibleNow.isNotEmpty()) firstRowRequester.safeRequestFocus()
         }
     }
@@ -403,11 +476,15 @@ fun ChannelsBrowseScreen(
     }
     fun collapseCategories() {
         if (visibleChannels.isNotEmpty()) {
+            entryBackId = focusedId
+            entryBackCategory = focusedChannelCategory
             firstRowRequester.safeRequestFocus()
             categoriesVisible = false
+            if (!panelMode) prefs.edit().putBoolean(KEY_CATS_COLLAPSED, true).apply()
             focusChannelsRequest++
         }
     }
+    fun rememberCategoryChannel(id: String) { writeCategoryLast(prefs, selectedCategory, id) }
     val categoryTitle = when (selectedCategory) { ALL_CATEGORY -> "Все каналы"; FAV_CATEGORY -> "Избранное"; RECENT_CATEGORY -> "Недавние"; SPECIAL_CATEGORY -> "Особые"; else -> selectedCategory }
     // Колонок в сетке каналов (та же формула, что у GridCells.Adaptive) — для шага «вверх/вниз» в режиме захвата.
     val chStyleNow = if (panelMode) CardStyle.LIST else appearance.styleOf(CardSection.CHANNELS, true)
@@ -534,6 +611,13 @@ fun ChannelsBrowseScreen(
             firstRowRequester.safeRequestFocus()
             initialFocusDone = true
         }
+    }
+
+    // Канал, который переключили уже в плеере (не из списка), тоже считается «последним просмотренным» в своей категории.
+    LaunchedEffect(subscribedChannels.isNotEmpty()) {
+        val last = prefs.getString(KEY_LAST, null) ?: return@LaunchedEffect
+        val ch = subscribedChannels.firstOrNull { it.id == last } ?: return@LaunchedEffect
+        writeCategoryLast(prefs, categoryOf(ch), last)
     }
 
     Column(
@@ -817,9 +901,9 @@ fun ChannelsBrowseScreen(
                                         epgVersion = epgVersion,
                                         viewModel = viewModel,
                                         isLast = ch.id == lastPlayedId,
-                                        onClick = { if (editMode) editorId = ch.id else { pushRecent(ch.id); onPlayChannel(ch.id) } },
+                                        onClick = { if (editMode) editorId = ch.id else { pushRecent(ch.id); rememberCategoryChannel(ch.id); onPlayChannel(ch.id) } },
                                         onLongClick = { editorId = ch.id },
-                                        onFocused = { focusedId = ch.id; focusOnCategory = false },
+                                        onFocused = { focusedId = ch.id; focusedChannelCategory = selectedCategory; focusOnCategory = false },
                                         modifier = (if (index == (if (startIndex > 0) startIndex else 0)) Modifier.focusRequester(firstRowRequester) else Modifier)
                                             .then(if (ch.id == (grabbedId ?: focusTileId)) Modifier.focusRequester(grabRequester) else Modifier)
                                             .onGloballyPositioned { leftHolder[0] = it.positionInRoot().x }
@@ -850,7 +934,7 @@ fun ChannelsBrowseScreen(
                         val panelChannel = visibleChannels.firstOrNull { it.id == focusedId } ?: visibleChannels.firstOrNull()
                         ChannelPanel(
                             panelChannel, viewModel, epgVersion,
-                            onPlay = { panelChannel?.let { pushRecent(it.id); onPlayChannel(it.id) } },
+                            onPlay = { panelChannel?.let { pushRecent(it.id); rememberCategoryChannel(it.id); onPlayChannel(it.id) } },
                             onOpenEpg = onOpenEpg,
                             modifier = Modifier.width(detailsWidth).fillMaxHeight()
                         )

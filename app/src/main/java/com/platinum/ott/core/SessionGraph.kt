@@ -29,6 +29,9 @@ import kotlinx.coroutines.runBlocking
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/** Через сколько после создания сессии начинать фоновую сборку списка каналов (не мешает первому экрану). */
+private const val CHANNELS_WARMUP_DELAY_MS = 5_000L
+
 /**
  * Переезд ServiceLocator → Hilt завершён (см. NEXT_STEPS.md / REFACTOR_PROMPT.md,
  * задача закрыта). database/preferences сюда больше НЕ создаются сами — их
@@ -132,6 +135,13 @@ class SessionGraph @Inject constructor(
 
     init {
         initAuth()
+        // Прогрев списка каналов: через несколько секунд после старта собираем его в фоне (разбор названий потоков
+        // и сортировка — самая долгая часть открытия «Каналов»), чтобы к первому открытию экран показал его сразу.
+        // Не мешает первому экрану: отдельный фоновый поток, с задержкой; пустой результат не запоминается.
+        appScope.launch {
+            kotlinx.coroutines.delay(CHANNELS_WARMUP_DELAY_MS)
+            runCatching { com.platinum.ott.data.repository.ChannelListCache.load(channelRepository, maxAgeMs = Long.MAX_VALUE, storeEmpty = false) }
+        }
     }
 
     fun initAuth() {
@@ -164,9 +174,11 @@ class SessionGraph @Inject constructor(
         // блокировка потока здесь пренебрежимо короткая.
         runBlocking(Dispatchers.IO) {
             playlistSourceRepository.migrateLegacySourceIfNeeded()
-            // Подписок на каналы больше нет — показываем все (раньше часть каналов была «отписана»).
-            channelMatchingRepository.subscribeAll()
         }
+        // Подписок на каналы больше нет — показываем все (раньше часть каналов была «отписана»). Это запись в базу:
+        // если в этот момент фоновая задача (импорт телепрограммы, проверка ссылок) держит базу на запись, главный
+        // поток под runBlocking простаивал бы до «приложение не отвечает». Операция идемпотентна — делаем её фоном.
+        appScope.launch { runCatching { channelMatchingRepository.subscribeAll() } }
         playlistRepository = PlaylistRepository(database.playlistSourceDao(), database.playlistMovieDao(), playlistSourceRepository)
         movieRepository = MovieRepositoryImpl(api, database.movieDao(), playlistRepository, webCatalogStore, catalogHub)
         val tmdbClient = RetrofitFactory.createOkHttpClient(authPreferences, TmdbInterceptor(), timeoutSeconds = timeoutSeconds)

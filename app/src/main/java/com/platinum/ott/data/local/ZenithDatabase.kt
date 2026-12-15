@@ -93,14 +93,17 @@ abstract class ZenithDatabase : RoomDatabase() {
     fun compactIfWasteful(context: Context): String? {
         val db = openHelper.writableDatabase
         fun long(sql: String): Long = db.query(sql).use { if (it.moveToFirst()) it.getLong(0) else 0L }
+        // Журнал WAL после больших импортов может занимать десятки МБ — возвращаем его в основной файл и обнуляем.
+        runCatching { db.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() } }
         val pageSize = long("PRAGMA page_size"); val pages = long("PRAGMA page_count"); val free = long("PRAGMA freelist_count")
         if (pages <= 0L) return null
         val wasted = free * pageSize
-        if (wasted < 32L * 1024 * 1024 || free * 100 / pages < 20) return null
+        if (wasted < 16L * 1024 * 1024 || free * 100 / pages < 15) return null
         val file = context.getDatabasePath("zenith.db")
         val before = file.length()
         if ((file.parentFile?.usableSpace ?: 0L) < before * 2) return "Сжатие базы пропущено: не хватает места на диске"
         db.execSQL("VACUUM")
+        runCatching { db.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() } }
         val after = file.length()
         return "База сжата: ${before / 1048576} МБ → ${after / 1048576} МБ"
     }

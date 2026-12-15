@@ -82,7 +82,20 @@ object ChannelNameParts {
 
     private fun hasCyrillic(s: String): Boolean = s.any { it in 'а'..'я' || it in 'А'..'Я' || it == 'ё' || it == 'Ё' }
 
+    // Разбор названия — чистая функция, а регулярные выражения в нём дорогие: при каждой сборке списка каналов он
+    // вызывался для каждого потока каждого канала. Результаты запоминаются (неизменяемые объекты, общие для всех потоков).
+    private val parseCache = java.util.concurrent.ConcurrentHashMap<String, ChannelNameInfo>()
+    private const val PARSE_CACHE_MAX = 60_000
+
     fun parse(name: String): ChannelNameInfo {
+        parseCache[name]?.let { return it }
+        val info = parseUncached(name)
+        if (parseCache.size >= PARSE_CACHE_MAX) parseCache.clear()
+        parseCache[name] = info
+        return info
+    }
+
+    private fun parseUncached(name: String): ChannelNameInfo {
         val raw = SERVICE_TAGS.replace(name, " ").replace(WHITESPACE, " ").trim().ifEmpty { name.trim() }
         val kept = ArrayList<String>()
         var quality: String? = null

@@ -7,6 +7,9 @@ import androidx.room.Query
 import androidx.room.Transaction
 import com.platinum.ott.data.local.entity.EpgProgramEntity
 
+/** Глубина архива канала (наибольшая среди его потоков), только для каналов с архивом. */
+data class ChannelCatchup(val channelId: String, val days: Int)
+
 @Dao
 interface EpgProgramDao {
     // REPLACE, не IGNORE — при повторном фетче того же канала актуальная
@@ -75,10 +78,22 @@ interface EpgProgramDao {
     @Query("DELETE FROM epg_programs WHERE channelId = :channelId")
     suspend fun deleteForChannel(channelId: String)
 
+    @Query("SELECT channelId, MAX(catchupDays) AS days FROM channel_streams GROUP BY channelId HAVING MAX(catchupDays) > 0")
+    suspend fun catchupByChannel(): List<ChannelCatchup>
+
+    // Прошлое по каналам: у канала без архива хранится только короткое «прошлое» (2 ч), у канала с архивом — столько
+    // суток, сколько в архиве. Эта выборка стирает старее cutoff программы каналов, у которых архив НЕ глубже [days] суток.
+    @Query("DELETE FROM epg_programs WHERE endTimeMillis < :cutoffMillis AND channelId NOT IN (SELECT channelId FROM channel_streams WHERE catchupDays > :days)")
+    suspend fun deleteOlderForArchiveUpTo(cutoffMillis: Long, days: Int)
+
     // Фоновая чистка (EpgCleanupWorker) — прошлый край скользящего окна:
     // программы, которые уже полностью закончились раньше cutoffMillis.
     @Query("DELETE FROM epg_programs WHERE endTimeMillis < :cutoffMillis")
     suspend fun deleteOlderThan(cutoffMillis: Long)
+
+    // Будущее дальше окна «вперёд» (настройка EPG): после уменьшения окна лишнее стирается.
+    @Query("DELETE FROM epg_programs WHERE startTimeMillis > :cutoffMillis")
+    suspend fun deleteStartingAfter(cutoffMillis: Long)
 
     // Программа каналов, которых в базе уже нет (канал удалён вместе с потоками при обновлении плейлиста): раньше
     // такие строки лежали, пока не истечёт срок по времени, и занимали место зря.

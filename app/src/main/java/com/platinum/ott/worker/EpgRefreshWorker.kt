@@ -28,7 +28,7 @@ class EpgRefreshWorker @AssistedInject constructor(
 ) : CoroutineWorker(ctx, params) {
 
     override suspend fun doWork(): Result = try {
-        sessionGraph.playlistSourceRepository.refreshEpgOnly()
+        sessionGraph.playlistSourceRepository.refreshEpgTracked()
         Result.success()
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e // отмена задачи — не сбой, в журнал не пишем

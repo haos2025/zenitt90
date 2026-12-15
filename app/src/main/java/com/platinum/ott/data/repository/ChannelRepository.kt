@@ -88,7 +88,8 @@ class ChannelRepository(
     private val cacheEnabled = invalidationTracker != null
 
     init {
-        invalidationTracker?.addObserver(object : androidx.room.InvalidationTracker.Observer("channels") {
+        // playlist_sources — чтобы включение/выключение источника сразу меняло список каналов.
+        invalidationTracker?.addObserver(object : androidx.room.InvalidationTracker.Observer("channels", "playlist_sources") {
             override fun onInvalidated(tables: Set<String>) {
                 cacheVersion.incrementAndGet()
                 rawCache = null
@@ -97,13 +98,21 @@ class ChannelRepository(
     }
 
     private suspend fun subscribedRaw(): List<com.platinum.ott.data.local.entity.ChannelEntity> {
-        if (!cacheEnabled) return channelDao.getSubscribed()
+        if (!cacheEnabled) return withoutDisabledSources(channelDao.getSubscribed())
         rawCache?.let { return it }
         val version = cacheVersion.get()
-        val fresh = channelDao.getSubscribed()
+        val fresh = withoutDisabledSources(channelDao.getSubscribed())
         // Если таблица изменилась, пока читали, кэш не сохраняем — следующий вызов прочитает заново.
         if (cacheVersion.get() == version) rawCache = fresh
         return fresh
+    }
+
+    /** Убирает каналы, все ссылки которых принадлежат выключенным источникам (канал, который есть и у включённого, остаётся). */
+    private suspend fun withoutDisabledSources(list: List<com.platinum.ott.data.local.entity.ChannelEntity>): List<com.platinum.ott.data.local.entity.ChannelEntity> {
+        val off = channelStreamDao.unavailableChannelIds()
+        if (off.isEmpty()) return list
+        val offSet = off.toHashSet()
+        return list.filterNot { it.id in offSet }
     }
 
     // Все каналы, которые не скрыты (ни сами, ни категорией). Подписок на каналы нет, поэтому в базе
@@ -111,7 +120,7 @@ class ChannelRepository(
     private suspend fun visibleEntities() = subscribedRaw().filter { hiddenStore.isVisible(it.id, it.category) && policy?.isAutoHidden(it.id, it.canonicalName, it.category) != true }
 
     suspend fun getAll(): List<ChannelUiItem> = withContext(Dispatchers.IO) {
-        toUiItems(channelDao.getAll().filterNot { hiddenStore.isParentalLockedChannel(it.id, it.category) })
+        toUiItems(withoutDisabledSources(channelDao.getAll()).filterNot { hiddenStore.isParentalLockedChannel(it.id, it.category) })
     }
 
     // PROMPT_EPG.md, подзадача 4 (сетка программ) — только подписанные,
@@ -130,8 +139,12 @@ class ChannelRepository(
         // параметров одного запроса (999 на Android ≤ 10 — это и ТВ-приставки). Список
         // из тысячи+ каналов давал `too many SQL variables` и падение приложения,
         // поэтому идентификаторы отправляем пачками по 500.
-        val streamsByChannel = channels.map { it.id }.chunked(500)
-            .flatMap { channelStreamDao.getByChannelIds(it) }
+        // Для списка нужны только название/статус/архив потока — лёгкий запрос вместо полных строк (адреса, заголовки).
+        // Ссылки выключенных источников не считаем: ни в числе вариантов, ни в статусе, ни в метках качества.
+        val disabledSources = channelStreamDao.disabledSourceIds().toHashSet()
+        val streamsByChannel = channels.map { it.id }.chunked(900)
+            .flatMap { channelStreamDao.getLiteByChannelIds(it) }
+            .let { all -> if (disabledSources.isEmpty()) all else all.filter { it.sourceId !in disabledSources } }
             .groupBy { it.channelId }
         return channels.map { channel ->
             val streams = streamsByChannel[channel.id].orEmpty()

@@ -112,14 +112,64 @@ object AppLog {
         }
     }
 
-    /** Файл для выгрузки (доступен по USB/файловым менеджером: Android/data/<пакет>/files). */
-    fun exportFile(context: Context): File? = runCatching {
-        val base = context.getExternalFilesDir(null) ?: return null
-        val f = File(base, "zenith_log.txt")
-        val header = "Zenith OTT, журнал на ${SimpleDateFormat("dd.MM.yyyy HH:mm:ss", Locale.US).format(Date())}\n\n"
-        f.writeText(header + asText(read(1000)))
-        f
-    }.getOrNull()
+    /** Куда сохранён файл журнала: [shown] — путь для показа человеку, [publicFolder] — true, если это «Документы». */
+    data class ExportResult(val shown: String, val publicFolder: Boolean)
+
+    private const val EXPORT_NAME = "zenith_log.txt"
+    private const val EXPORT_DIR = "Zenith"
+
+    /**
+     * Выгрузка журнала в файл. Сначала — в общую папку «Документы/Zenith» (её видят все файловые менеджеры и компьютер
+     * по USB; Android 10+ — через MediaStore, разрешений не нужно). Если не вышло (старый Android без разрешения на
+     * запись, нет общей памяти) — как раньше, в папку приложения Android/data/<пакет>/files (она закрыта для
+     * файловых менеджеров, но видна по USB с компьютера).
+     */
+    fun export(context: Context): ExportResult? {
+        val text = "Zenith OTT, журнал на ${SimpleDateFormat("dd.MM.yyyy HH:mm:ss", Locale.US).format(Date())}\n\n" +
+            asText(read(1000))
+        exportToDocuments(context, text)?.let { return ExportResult(it, true) }
+        return runCatching {
+            val base = context.getExternalFilesDir(null) ?: return null
+            File(base, EXPORT_NAME).writeText(text)
+            ExportResult("Android/data/${context.packageName}/files/$EXPORT_NAME", false)
+        }.getOrNull()
+    }
+
+    private fun exportToDocuments(context: Context, text: String): String? = try {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            val resolver = context.contentResolver
+            val collection = android.provider.MediaStore.Files.getContentUri("external")
+            val relative = "${android.os.Environment.DIRECTORY_DOCUMENTS}/$EXPORT_DIR"
+            // Если свой файл от прошлой выгрузки уже есть — перезаписываем его, а не плодим «zenith_log (1).txt».
+            var uri: android.net.Uri? = null
+            resolver.query(
+                collection, arrayOf(android.provider.MediaStore.MediaColumns._ID),
+                "${android.provider.MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${android.provider.MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?",
+                arrayOf(EXPORT_NAME, "$relative%"), null
+            )?.use { c ->
+                if (c.moveToFirst()) uri = android.content.ContentUris.withAppendedId(collection, c.getLong(0))
+            }
+            if (uri == null) {
+                val values = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, EXPORT_NAME)
+                    put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+                    put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, relative)
+                }
+                uri = resolver.insert(collection, values)
+            }
+            val target = uri ?: return null
+            resolver.openOutputStream(target, "wt")?.use { it.write(text.toByteArray(Charsets.UTF_8)) } ?: return null
+            "$relative/$EXPORT_NAME"
+        } else {
+            // Android 8–9: общая папка доступна только при разрешении на запись; без него просто уходим в запасной путь.
+            val docs = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOCUMENTS)
+            val dir = File(docs, EXPORT_DIR)
+            if ((dir.isDirectory || dir.mkdirs()) && dir.canWrite()) {
+                File(dir, EXPORT_NAME).writeText(text)
+                "${android.os.Environment.DIRECTORY_DOCUMENTS}/$EXPORT_DIR/$EXPORT_NAME"
+            } else null
+        }
+    } catch (_: Throwable) { null }
 
     // ---- формат строки: время \t уровень \t тег \t сообщение (переводы строк и обратные слэши экранированы)
 

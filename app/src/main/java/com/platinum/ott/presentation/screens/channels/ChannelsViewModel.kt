@@ -59,7 +59,7 @@ class ChannelsViewModel @Inject constructor(
         // Список каналов уже собирался в этом запуске приложения — показываем его сразу (панель в плеере
         // каждый раз создаёт ViewModel заново, и полный разбор каналов с потоками занимает заметное время),
         // а свежие данные подтягиваются следом и тихо заменяют показанные.
-        cache?.let { snap ->
+        com.platinum.ott.data.repository.ChannelListCache.snapshot?.let { snap ->
             _hiddenCategories.value = snap.hidden
             _categoryOrder.value = snap.order
             _uiState.value = ChannelsUiState.Success(snap.channels)
@@ -110,32 +110,17 @@ class ChannelsViewModel @Inject constructor(
     }
 
     private suspend fun loadOnce() {
-        run {
-            // Подписанные — сначала, внутри группы — по алфавиту; так
-            // пользователь сразу видит свой рабочий список каналов, а
-            // разбор кандидатов на подписку/слияние — ниже него.
-            // Ошибка чтения БД не должна ронять приложение — показываем пустой список.
-            val channels = try {
-                repository.getAll().sortedBy { it.canonicalName.lowercase() }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                android.util.Log.e("ChannelsViewModel", "load failed", e)
-                emptyList()
-            }
-            val hidden = repository.hiddenCategoryNames()
-            val order = repository.categoryOrder()
-            _hiddenCategories.value = hidden
-            _categoryOrder.value = order
-            _uiState.value = ChannelsUiState.Success(channels)
-            cache = Snapshot(channels, hidden, order)
-        }
+        // Сборку списка (сортировка, разбор потоков) ведёт общий кэш: он же прогревается в фоне после запуска приложения.
+        // Если список собран только что (прогрев закончил секунду назад) — берём его, а не разбираем всё второй раз.
+        val snap = com.platinum.ott.data.repository.ChannelListCache.load(repository, maxAgeMs = FRESH_ENOUGH_MS)
+        _hiddenCategories.value = snap.hidden
+        _categoryOrder.value = snap.order
+        _uiState.value = ChannelsUiState.Success(snap.channels)
     }
 
-    private class Snapshot(val channels: List<ChannelUiItem>, val hidden: List<String>, val order: List<String>)
-
     private companion object {
-        @Volatile private var cache: Snapshot? = null
+        /** Список, собранный не раньше чем столько мс назад, считается свежим для открытия экрана. */
+        const val FRESH_ENOUGH_MS = 2_000L
     }
 
     /** «Сейчас в эфире» для строки списка (телефон): название передачи и доля прошедшего (0..1). */

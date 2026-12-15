@@ -66,6 +66,16 @@ private fun daysFromCivil(year: Int, month: Int, day: Int): Long {
 }
 
 /**
+ * Сведения о разборе файла для журнала EPG: сколько передач в файле всего, до какого времени заканчивается
+ * программа наших каналов (файл «устарел», если это время уже прошло) и чем оборвался разбор, если оборвался.
+ */
+class XmltvParseStats {
+    @Volatile var programmesSeen: Int = 0
+    @Volatile var latestEndMillis: Long = 0L
+    @Volatile var error: Throwable? = null
+}
+
+/**
  * SAX, не DOM (см. PROMPT_EPG.md, п.4/подзадача 3) — XMLTV-файлы бывают на
  * десятки МБ (опыт с Xiaomi TV Stick 4K/Amlogic S905Y4, см. NEXT_STEPS.md),
  * загрузка всего документа в память как дерево DOM на таком устройстве
@@ -91,13 +101,23 @@ object XmltvSaxParser {
         accept: ((channelId: String) -> Boolean)? = null,
         onChannelName: ((channelId: String, displayName: String) -> Unit)? = null,
         // <icon src="..."/> внутри <channel> — логотип канала (используется, когда в плейлисте tvg-logo нет).
-        onChannelIcon: ((channelId: String, src: String) -> Unit)? = null
+        onChannelIcon: ((channelId: String, src: String) -> Unit)? = null,
+        stats: XmltvParseStats? = null
     ): List<XmltvProgram> {
         val result = mutableListOf<XmltvProgram>()
         val factory = SAXParserFactory.newInstance()
         disableExternalEntitiesQuietly(factory)
         val parser = factory.newSAXParser()
-        parser.parse(input, XmltvHandler(windowStartMillis, windowEndMillis, accept, onChannelName, onChannelIcon) { result.add(it) })
+        try {
+            parser.parse(input, XmltvHandler(windowStartMillis, windowEndMillis, accept, onChannelName, onChannelIcon, stats) { result.add(it) })
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Файл оборвался или в нём битый символ: всё, что разобрано ДО места сбоя, остаётся (раньше терялось целиком,
+            // и канал «не получал программу», хотя 90% файла прочитано). Сбой в самом начале — как и раньше, ошибка.
+            if (result.isEmpty()) throw e
+            stats?.error = e
+        }
         return result
     }
 
@@ -131,6 +151,7 @@ private class XmltvHandler(
     private val accept: ((String) -> Boolean)?,
     private val onChannelName: ((String, String) -> Unit)?,
     private val onChannelIcon: ((String, String) -> Unit)?,
+    private val stats: XmltvParseStats?,
     private val onProgramme: (XmltvProgram) -> Unit
 ) : DefaultHandler() {
     private var inProgramme = false
@@ -163,6 +184,7 @@ private class XmltvHandler(
             }
             "programme" -> {
                 inProgramme = true
+                if (stats != null) stats.programmesSeen++
                 channel = attributes.getValue("channel")
                 skipProgramme = accept != null && channel.let { id ->
                     id == null || !acceptCache.getOrPut(id) { accept.invoke(id) }
@@ -204,6 +226,7 @@ private class XmltvHandler(
             "programme" -> {
                 inProgramme = false
                 val ch = channel; val start = startMillis; val end = endMillis; val t = title
+                if (stats != null && !skipProgramme && end != null && end > stats.latestEndMillis) stats.latestEndMillis = end
                 // Фильтр окна прямо здесь — суть "потокового" разбора:
                 // то, что вне скользящего окна или не распарсилось,
                 // отбрасывается сразу, не попадая даже во временный

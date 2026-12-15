@@ -76,6 +76,8 @@ fun PlayerScreen(
     viewModel: PlayerViewModel = hiltViewModel()
 ) {
     com.platinum.ott.core.platform.KeepScreenOnEffect()
+    // Экран плеера закрыт — поток сразу замолкает и недогруженный выбор канала отменяется (не ждём, пока система освободит ViewModel).
+    androidx.compose.runtime.DisposableEffect(viewModel) { onDispose { viewModel.stopForExit() } }
     LaunchedEffect(movieId) { viewModel.loadMovie(movieId, preferredVariantUrl, catchupStartMillis, catchupEndMillis) }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val isPlaying by viewModel.isPlaying.collectAsStateWithLifecycle()

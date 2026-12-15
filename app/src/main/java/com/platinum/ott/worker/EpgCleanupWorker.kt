@@ -32,10 +32,14 @@ class EpgCleanupWorker @AssistedInject constructor(
     @Assisted params: WorkerParameters,
     sessionGraph: SessionGraph
 ) : CoroutineWorker(ctx, params) {
+    private val sessionGraphRef = sessionGraph
     private val epgProgramRepository = sessionGraph.epgProgramRepository
 
     override suspend fun doWork(): Result = try {
         epgProgramRepository.cleanupOutsideWindow()
+        // Тела плейлистов по ссылке — в сжатом виде; прежние несжатые сжимаем, файлы-сироты убираем.
+        runCatching { sessionGraphRef.playlistSourceRepository.compressLegacyBodies() }.getOrNull()
+            ?.takeIf { it > 0 }?.let { com.platinum.ott.core.AppLog.i("База", "Плейлисты сжаты: освобождено ${it / 1048576} МБ") }
         // Файл базы сам не уменьшается: после чистки сжимаем его, если в нём много пустых страниц, и пишем размеры в журнал.
         runCatching {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -51,6 +55,12 @@ class EpgCleanupWorker @AssistedInject constructor(
     }
 
     companion object {
+        /** Разовый запуск очистки сейчас (после обновления приложения). */
+        fun runOnce(context: Context) {
+            val request = androidx.work.OneTimeWorkRequestBuilder<EpgCleanupWorker>().build()
+            WorkManager.getInstance(context).enqueueUniqueWork("epg_cleanup_once", androidx.work.ExistingWorkPolicy.KEEP, request)
+        }
+
         fun enqueue(context: Context) {
             val request = PeriodicWorkRequestBuilder<EpgCleanupWorker>(6, TimeUnit.HOURS).build()
             WorkManager.getInstance(context).enqueueUniquePeriodicWork("epg_cleanup", ExistingPeriodicWorkPolicy.KEEP, request)

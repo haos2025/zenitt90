@@ -21,6 +21,10 @@ import com.platinum.ott.presentation.screens.epg.EpgSettingsViewModel
 import com.platinum.ott.presentation.screens.epg.epgAdvice
 import com.platinum.ott.presentation.screens.epg.epgHeadline
 import com.platinum.ott.presentation.screens.epg.epgSummary
+import com.platinum.ott.presentation.screens.epg.epgProblems
+import com.platinum.ott.presentation.screens.epg.futureLabel
+import com.platinum.ott.presentation.screens.epg.pastLabel
+import com.platinum.ott.presentation.screens.epg.HINT_WINDOW
 import com.platinum.ott.presentation.screens.epg.HINT_POLICY
 import com.platinum.ott.presentation.screens.epg.onOff
 import com.platinum.ott.presentation.screens.epg.shiftLabel
@@ -74,6 +78,17 @@ fun PhoneEpgSettingsScreen(
                 OutlinedButton(onClick = { viewModel.changeShift(+1) }) { Text("+1 ч") }
             }
             Text(HINT_SHIFT, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ZenithDimens.paddingS)) {
+                OutlinedButton(onClick = { viewModel.changeFuture(-1) }) { Text("−") }
+                Text("Вперёд: ${futureLabel(viewModel.futureHours)}", modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                OutlinedButton(onClick = { viewModel.changeFuture(+1) }) { Text("+") }
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ZenithDimens.paddingS)) {
+                OutlinedButton(onClick = { viewModel.changePast(-1) }) { Text("−") }
+                Text("Назад: ${pastLabel(viewModel.pastDays)}", modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                OutlinedButton(onClick = { viewModel.changePast(+1) }) { Text("+") }
+            }
+            Text(HINT_WINDOW, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
             OutlinedButton(onClick = { viewModel.toggleAutoHide() }, modifier = Modifier.fillMaxWidth().height(48.dp), shape = ZenithShapeMedium) { Text("Скрывать нерусские каналы: ${onOff(viewModel.autoHideForeign)}") }
             OutlinedButton(onClick = { viewModel.toggleKeepNeighbors() }, modifier = Modifier.fillMaxWidth().height(48.dp), shape = ZenithShapeMedium) { Text("Оставлять КЗ / Беларусь / Киргизия: ${onOff(viewModel.keepNeighbors)}") }
             OutlinedButton(onClick = { viewModel.toggleSkipEpg() }, modifier = Modifier.fillMaxWidth().height(48.dp), shape = ZenithShapeMedium) { Text("Не грузить EPG лишним каналам: ${onOff(viewModel.skipEpgExtras)}") }
@@ -81,6 +96,7 @@ fun PhoneEpgSettingsScreen(
             Text(HINT_POLICY, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
             Text(epgHeadline(status), style = MaterialTheme.typography.titleMedium)
             epgSummary(status)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+            epgProblems(status).forEach { Text("• $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
 
             Text("Журнал", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
             if (status.lines.isEmpty()) {

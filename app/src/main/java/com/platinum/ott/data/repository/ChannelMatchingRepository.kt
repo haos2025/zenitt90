@@ -72,8 +72,11 @@ class ChannelMatchingRepository(
 
     /** Каналы, для которых нужно грузить программу: без скрытых, нерусских и «безпрограммных» (см. ChannelPolicy.skipEpg). */
     suspend fun epgChannels(): List<com.platinum.ott.data.local.entity.ChannelEntity> {
-        val p = policy ?: return channelDao.getAll()
-        return channelDao.getAll().filterNot { p.skipEpg(it.id, it.canonicalName, it.category) }
+        // Каналы выключенных источников программу не получают (их не видно в списке).
+        val off = channelStreamDao.unavailableChannelIds().toHashSet()
+        val all = channelDao.getAll().let { l -> if (off.isEmpty()) l else l.filterNot { it.id in off } }
+        val p = policy ?: return all
+        return all.filterNot { p.skipEpg(it.id, it.canonicalName, it.category) }
     }
 
     /**

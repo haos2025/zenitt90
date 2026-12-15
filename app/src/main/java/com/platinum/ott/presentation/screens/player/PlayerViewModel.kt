@@ -279,12 +279,8 @@ class PlayerViewModel @Inject constructor(
     private val seriesSubsPrefs = application.getSharedPreferences("zenith_series_subs", android.content.Context.MODE_PRIVATE)
     // Выравнивание громкости каналов (Настройки → Воспроизведение); по умолчанию выключено.
     private val flaky = com.platinum.ott.core.FlakyChannels(application)
-    private val audioLeveler = com.platinum.ott.core.AudioLeveler()
-    private fun applyAudioLeveler() {
-        try {
-            audioLeveler.apply(exoPlayer.audioSessionId, com.platinum.ott.core.AudioLeveler.mode(getApplication<Application>()))
-        } catch (_: Throwable) { }
-    }
+    // Само выравнивание — LoudnessLevelerProcessor в аудиоконвейере плеера (см. renderersFactory ниже). Режим читаем при создании плеера.
+    init { com.platinum.ott.core.AudioLeveler.mode(application) }
     private val badVideoDecoders: MutableSet<String> = java.util.Collections.synchronizedSet(mutableSetOf())
     private val softwareVideoKeys: MutableSet<String> = java.util.Collections.synchronizedSet(mutableSetOf())
     @Volatile private var currentStreamKey: String? = null
@@ -295,8 +291,11 @@ class PlayerViewModel @Inject constructor(
     private fun loadDecoderMemory() {
         runCatching {
             val now = System.currentTimeMillis()
+            // Старый список «потоков на программном декодере» мог включать FHD/4K — на слабой приставке это зависание и
+            // перезагрузка. Он забывается; новый заполняется только потоками, которым программный декодер по силам.
+            if (decoderPrefs.contains("software_streams")) decoderPrefs.edit().remove("software_streams").remove("bad_decoders").apply()
             badVideoDecoders.addAll(decoderPrefs.getStringSet("bad_decoders", emptySet()).orEmpty())
-            decoderPrefs.getStringSet("software_streams", emptySet()).orEmpty().forEach { e ->
+            decoderPrefs.getStringSet("software_streams_v2", emptySet()).orEmpty().forEach { e ->
                 val ts = e.substringAfter('|', "0").toLongOrNull() ?: 0L
                 if (now - ts < DECODER_MEMORY_MS) softwareVideoKeys.add(e.substringBefore('|'))
             }
@@ -306,17 +305,19 @@ class PlayerViewModel @Inject constructor(
     private fun rememberSoftwareStream(key: String) {
         runCatching {
             val now = System.currentTimeMillis()
-            val kept = decoderPrefs.getStringSet("software_streams", emptySet()).orEmpty().filter {
+            val kept = decoderPrefs.getStringSet("software_streams_v2", emptySet()).orEmpty().filter {
                 !it.startsWith("$key|") && now - (it.substringAfter('|', "0").toLongOrNull() ?: 0L) < DECODER_MEMORY_MS
             }
             decoderPrefs.edit()
-                .putStringSet("software_streams", (kept + "$key|$now").takeLast(200).toSet())
+                .putStringSet("software_streams_v2", (kept + "$key|$now").takeLast(200).toSet())
                 .putStringSet("bad_decoders", badVideoDecoders.toSet())
                 .apply()
         }
     }
 
     init { loadDecoderMemory() }
+
+    private var bufferCapBytes: Int = 0
 
     val exoPlayer: ExoPlayer = run {
         // Список декодеров для видео: у потока, которому аппаратный декодер не по силам, упавшие декодеры исключаются.
@@ -325,6 +326,12 @@ class PlayerViewModel @Inject constructor(
             val key = currentStreamKey
             if (key != null && mime.startsWith("video/") && key in softwareVideoKeys && badVideoDecoders.isNotEmpty())
                 all.filter { it.name !in badVideoDecoders }.ifEmpty { all }
+            else if (mime.startsWith("video/"))
+                // Программный декодер видео — только по явному решению (fallbackOnDecoderIssue: поток небольшого размера).
+                // Раньше Media3 сам молча уходил на него при любом сбое аппаратного; на FHD/4K слабая приставка при этом
+                // упирается в процессор, зависает и перезагружается. Если аппаратного декодера для формата нет совсем —
+                // список остаётся как есть.
+                all.filter { !isSoftwareDecoderName(it.name) }.ifEmpty { all }
             else all
         }
         // Некоторые IPTV-каналы кодируют звук в AC-3/E-AC-3/MP2: у части устройств платформенного
@@ -332,7 +339,18 @@ class PlayerViewModel @Inject constructor(
         // build-ffmpeg-aar.yml) добавляет программный декодер. Режим ON: расширение подключается ПОСЛЕ
         // штатного MediaCodec, то есть работает только там, где штатный декодер формат не берёт;
         // AAC и остальное, как и раньше, идёт на железе. Нет AAR в сборке — режим ничего не меняет.
-        val renderersFactory = androidx.media3.exoplayer.DefaultRenderersFactory(application)
+        val renderersFactory = object : androidx.media3.exoplayer.DefaultRenderersFactory(application) {
+            // Свой аудиоконвейер: впереди стандартной обработки (скорость, пропуск тишины) стоит выравнивание громкости.
+            // При режиме «Выкл» оно неактивно и звук идёт ровно так же, как раньше.
+            override fun buildAudioSink(
+                context: android.content.Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean
+            ): androidx.media3.exoplayer.audio.AudioSink =
+                androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(com.platinum.ott.core.LoudnessLevelerProcessor()))
+                    .build()
+        }
             .setExtensionRendererMode(androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             // Если основной аппаратный декодер не создался/упал — пробуем следующий
             // из списка (в т.ч. программный) вместо молчаливого отсутствия звука/видео.
@@ -347,8 +365,24 @@ class PlayerViewModel @Inject constructor(
         // БУФЕР ДЛЯ БЫСТРОГО ПЕРЕКЛЮЧЕНИЯ: по умолчанию Media3 начинает показ, только накопив 2,5 с, и держит до
         // 50 с впрок (много памяти на слабой приставке). Для эфира старт после 1 с заметно ускоряет смену канала;
         // после остановки на подгрузку ждём 3 с, чтобы картинка не «дёргалась». Максимум 40 с — для фильмов хватает.
+        // ГЛАВНОЕ — потолок буфера в БАЙТАХ. По умолчанию Media3 разрешает копить в памяти сотни мегабайт видео
+        // (до 40 с потока в 25–40 Мбит/с у 4K и до 15–20 Мбит/с у FHD-эфиров): куча приложения раздувается, у
+        // приставки с 1–2 ГБ памяти система начинает убивать процессы — зависание, обрыв Wi-Fi, перезагрузка.
+        // Потолок по объёму памяти устройства; при достижении потолка загрузка буфера останавливается раньше времени.
+        val totalRamMb = runCatching {
+            val am = application.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+            android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }.totalMem / (1024L * 1024L)
+        }.getOrDefault(2048L)
+        val bufferCapMb = when {
+            totalRamMb <= 1600L -> 16
+            totalRamMb <= 2560L -> 24
+            else -> 40
+        }
+        bufferCapBytes = bufferCapMb * 1024 * 1024
         val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
             .setBufferDurationsMs(15_000, 40_000, 1_000, 3_000)
+            .setTargetBufferBytes(bufferCapBytes)
+            .setPrioritizeTimeOverSizeThresholds(false)
             .build()
         // Аудиофокус: звонок/голосовой помощник/другое приложение ставят воспроизведение на паузу или приглушают его,
         // а при отключении HDMI/наушников звук не продолжает греметь из динамиков (handleAudioBecomingNoisy).
@@ -450,6 +484,7 @@ class PlayerViewModel @Inject constructor(
 
     // Потоки, для которых при ошибке видеодекодера уже пробовали замену (чтобы не ходить по кругу).
     private val decoderTriedUrls = mutableSetOf<String>()
+    private val capTriedUrls = mutableSetOf<String>()
     private companion object {
         const val SERIES_SUBS_AUTO = "auto"
         const val MAX_ARCHIVE_MIRROR_ATTEMPTS = 2
@@ -461,10 +496,10 @@ class PlayerViewModel @Inject constructor(
         const val MAX_BEHIND_LIVE_ATTEMPTS = 3
         const val GENERIC_RETRY_DELAY_MS = 1500L
         const val FLAKY_EXTRA_RETRIES = 5
-        // Эфир с временным отказом (404/403/5xx/обрыв): паузы 2, 5, 10, 30 с, дальше раз в минуту, не дольше 10 минут подряд.
+        // Эфир с временным отказом (404/403/5xx/обрыв): паузы 2, 5, 10, 30 с, дальше раз в минуту, не дольше 3 минут подряд.
         val LIVE_RECOVERY_DELAYS_MS = longArrayOf(2_000L, 5_000L, 10_000L, 30_000L)
         const val LIVE_RECOVERY_REPEAT_MS = 60_000L
-        const val LIVE_RECOVERY_WINDOW_MS = 10L * 60 * 1000
+        const val LIVE_RECOVERY_WINDOW_MS = 3L * 60 * 1000
         const val DECODER_MEMORY_MS = 14L * 24 * 60 * 60 * 1000
         // РЕДИЗАЙН (заппинг) — сколько показывать мини-EPG баннер после
         // переключения канала, если не пришло новое переключение раньше.
@@ -545,11 +580,8 @@ class PlayerViewModel @Inject constructor(
                 }
             }
 
-            override fun onAudioSessionIdChanged(audioSessionId: Int) { applyAudioLeveler() }
-
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 _isPlaying.value = isPlaying
-                if (isPlaying) applyAudioLeveler()
                 if (isPlaying) {
                     hasPlayedThisVariant = true; bufferingJob?.cancel(); if (statusClearsOnPlay) clearStatus()
                     if (currentMovieId.startsWith("ch_")) flaky.notePlaying(currentMovieId)
@@ -958,8 +990,25 @@ class PlayerViewModel @Inject constructor(
     private fun fallbackOnDecoderIssue(error: PlaybackException, current: PlayerUiState.Ready, issue: DecoderIssue) {
         val url = current.currentVariant.url
         val res = if (issue.width > 0 && issue.height > 0) "${issue.width}×${issue.height}" else "?"
-        // 1) Тот же поток, но другим декодером из системного списка (после аппаратного — программный).
-        if (url !in decoderTriedUrls) {
+        // Программный декодер тянет лишь небольшое видео. Крупное (больше 1280×720) на слабой приставке упирается в
+        // процессор до зависания и перезагрузки — его программным декодером не включаем никогда.
+        val tooBigForSoftware = issue.width > 1280 || issue.height > 720
+        // 1а) Крупное видео: просим у потока более скромную версию (у HLS обычно несколько качеств в одном потоке),
+        //     сначала не выше 1080p, затем не выше 720p; аппаратный декодер справляется с ними заметно легче.
+        if (tooBigForSoftware && url !in capTriedUrls) {
+            capTriedUrls += url
+            val cap = if (issue.width > 1920 || issue.height > 1080) 1920 to 1080 else 1280 to 720
+            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+                .setMaxVideoSize(cap.first, cap.second).build()
+            genericRetryAttempts = 0
+            behindLiveAttempts = 0
+            AppLog.w("Плеер", "Декодер приставки не тянет видео $res — запрашиваю у потока версию не выше ${cap.first}×${cap.second}")
+            showStatus("Видео $res не тянет устройство — выбираю качество ниже", PlayerStatusKind.WARN, autoClearMs = 6_000L)
+            playVariant(current.currentVariant, 0L)
+            return
+        }
+        // 1) Тот же поток, но другим декодером из системного списка (после аппаратного — программный; только для небольшого видео).
+        if (!tooBigForSoftware && url !in decoderTriedUrls) {
             decoderTriedUrls += url
             val infos = runCatching {
                 androidx.media3.exoplayer.mediacodec.MediaCodecUtil
@@ -981,6 +1030,7 @@ class PlayerViewModel @Inject constructor(
                 return
             }
         }
+        if (tooBigForSoftware) decoderTriedUrls += url
         // 2) Другой поток ЭТОГО ЖЕ канала (потоки с «4K/UHD» в названии — в самый конец).
         val other = current.variants
             .filter { it.url !in decoderTriedUrls && it.url != url }
@@ -998,7 +1048,8 @@ class PlayerViewModel @Inject constructor(
         // 3) Совсем не вышло — понятная причина вместо голого DECODING_FAILED.
         val urlInfo = " | url: ${AppLog.maskUrl(url)}"
         val text = AppLog.maskSecrets(
-            "Не удалось показать видео $res: не справились ни аппаратный, ни программный декодер устройства. " +
+            "Не удалось показать видео $res: аппаратный декодер устройства не тянет такое видео" +
+                (if (tooBigForSoftware) ", а программный для него слишком слаб (его не включаем, чтобы не зависла приставка). " else ", программный тоже не справился. ") +
                 "${error.errorCodeName} (id: $currentMovieId)$urlInfo"
         )
         AppLog.e("Плеер", "Показана ошибка: $text")
@@ -1186,7 +1237,8 @@ class PlayerViewModel @Inject constructor(
         autoNextJob?.cancel(); autoNextJob = null; _autoNext.value = null
         prefetchJob?.cancel()
         historyAutosaveJob?.cancel()
-        viewModelScope.launch {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
             _uiState.value = PlayerUiState.Loading
             try {
                 // Прогресс предыдущего файла досохраняем ДО смены полей (при первом запуске id пустой — ничего не пишется).
@@ -1235,6 +1287,7 @@ class PlayerViewModel @Inject constructor(
                 )
                 startHistoryAutosave()
                 startPrefetch()
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e
             } catch (e: Exception) { _uiState.value = PlayerUiState.Error(e.message ?: "Ошибка") }
         }
     }
@@ -1294,7 +1347,103 @@ class PlayerViewModel @Inject constructor(
     }
 
     /** Перед закрытием экрана: пауза (она же досохраняет историю). */
-    fun stopForExit() { liveRecoveryJob?.cancel(); retryJob?.cancel(); exoPlayer.pause(); com.platinum.ott.core.PlaybackGate.clear() }
+    fun stopForExit() {
+        loadJob?.cancel(); liveRecoveryJob?.cancel(); retryJob?.cancel(); bufferingJob?.cancel()
+        exoPlayer.pause()
+        com.platinum.ott.core.PlaybackGate.clear()
+    }
+
+    private var loadJob: Job? = null
+
+    // ---- Диагностика тяжёлого видео: после зависания/перезагрузки приставки в журнале остаётся, что играло ----
+    private var lastVideoDecoder: String? = null
+    init {
+        exoPlayer.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+            override fun onVideoDecoderInitialized(
+                eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long
+            ) { lastVideoDecoder = decoderName }
+
+            override fun onVideoInputFormatChanged(
+                eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                format: androidx.media3.common.Format,
+                decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?
+            ) {
+                runCatching {
+                    val name = lastVideoDecoder
+                    val software = name != null && isSoftwareDecoderName(name)
+                    val am = getApplication<Application>().getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+                    val mi = android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+                    val rt = Runtime.getRuntime()
+                    val text = "Видео ${format.width}×${format.height} ${format.sampleMimeType?.removePrefix("video/") ?: "?"}" +
+                        (if (format.frameRate > 0f) " ${format.frameRate.toInt()} к/с" else "") +
+                        (if (format.bitrate > 0) " ~${format.bitrate / 100_000 / 10.0} Мбит/с" else "") +
+                        " | декодер ${name ?: "?"} (${if (software) "ПРОГРАММНЫЙ" else "аппаратный"})" +
+                        " | буфер до ${bufferCapBytes / (1024 * 1024)} МБ | ОЗУ свободно ${mi.availMem / (1024 * 1024)} из ${mi.totalMem / (1024 * 1024)} МБ" +
+                        " | куча ${(rt.totalMemory() - rt.freeMemory()) / (1024 * 1024)} МБ"
+                    val heavy = format.width > 1280 || format.height > 720
+                    if (software && heavy) AppLog.w("Плеер", text) else AppLog.i("Плеер", text)
+                }
+            }
+        })
+    }
+
+    // ---- Приложение ушло в фон: «Домой», другое приложение, экран/ТВ погас ---------------------------------------
+    // Раньше плеер об этом не знал: поток продолжал играть и качаться «в никуда» (приставка держит аппаратный декодер
+    // и сеть, звук идёт при чёрном экране), а процесс без экрана система закрывала сигналом (reason=2 в журнале).
+    // Теперь эфир останавливается (при возврате запускается заново с того же варианта), фильм/серия ставится на паузу
+    // с сохранением места.
+    private var startedActivities = 1   // плеер создаётся, пока экран на виду
+    private var liveResumeVariant: StreamVariant? = null
+    private var reloadOnReturn: String? = null
+    private val appVisibility = object : Application.ActivityLifecycleCallbacks {
+        override fun onActivityStarted(activity: android.app.Activity) {
+            startedActivities++
+            if (startedActivities == 1) onAppForeground()
+        }
+        override fun onActivityStopped(activity: android.app.Activity) {
+            startedActivities = (startedActivities - 1).coerceAtLeast(0)
+            if (startedActivities == 0) onAppBackground()
+        }
+        override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) {}
+        override fun onActivityResumed(activity: android.app.Activity) {}
+        override fun onActivityPaused(activity: android.app.Activity) {}
+        override fun onActivitySaveInstanceState(activity: android.app.Activity, outState: android.os.Bundle) {}
+        override fun onActivityDestroyed(activity: android.app.Activity) {}
+    }
+    init { getApplication<Application>().registerActivityLifecycleCallbacks(appVisibility) }
+
+    private fun onAppBackground() {
+        if (currentMovieId.isEmpty()) return
+        historyAutosaveJob?.cancel()
+        val ready = _uiState.value as? PlayerUiState.Ready
+        if (_uiState.value is PlayerUiState.Loading) {
+            // Ссылка ещё ищется — не даём ей включить поток в фоне; по возвращении загрузим заново.
+            loadJob?.cancel()
+            reloadOnReturn = currentMovieId
+            return
+        }
+        if (currentMovieId.startsWith("ch_") && ready != null && !ready.isCatchup) {
+            liveResumeVariant = ready.currentVariant
+            liveRecoveryJob?.cancel(); retryJob?.cancel(); bufferingJob?.cancel()
+            exoPlayer.stop()
+            com.platinum.ott.core.PlaybackGate.clear()
+        } else {
+            exoPlayer.pause()
+        }
+    }
+
+    private fun onAppForeground() {
+        reloadOnReturn?.let { id -> reloadOnReturn = null; loadMovie(id); return }
+        val ready = _uiState.value as? PlayerUiState.Ready ?: return
+        val live = liveResumeVariant
+        liveResumeVariant = null
+        if (live != null && currentMovieId.startsWith("ch_")) {
+            com.platinum.ott.core.PlaybackGate.setWatching(live = true, singleSourceChannel = ready.variants.size <= 1)
+            playVariant(live)
+        }
+        startHistoryAutosave()
+    }
 
     fun loadMovie(movieId: String, preferredVariantUrl: String? = null, catchupStartMillis: Long? = null, catchupEndMillis: Long? = null) {
         if (movieId.startsWith(EXTERNAL_PLAYER_ID_PREFIX) || ExternalHistoryStore.isExternalId(movieId)) {
@@ -1326,13 +1475,19 @@ class PlayerViewModel @Inject constructor(
         audioRecoveryTried.clear()
         audioFailText = null
         _audioIssue.value = null
+        // Ограничение размера видео, поставленное из-за слабого декодера на прошлом канале, на новом не действует.
+        capTriedUrls.clear()
         exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
-            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false).build()
+            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+            .clearVideoSizeConstraints().build()
         // Внешние субтитры прошлой серии не должны «прилипать» к следующей.
         externalSubtitleUrl = null
         clearStatus()
         exoPlayer.playbackParameters = androidx.media3.common.PlaybackParameters.DEFAULT
-        viewModelScope.launch {
+        // Прошлая загрузка (прошлый канал/серия) ещё могла искать ссылку: без отмены она заканчивала позже новой
+        // и включала УЖЕ НЕНУЖНЫЙ поток поверх выбранного (быстрое листание каналов), да ещё запускала второй автосейв.
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
             _uiState.value = PlayerUiState.Loading
             try {
                 // PROMPT_EPG.md, подзадача 5 — оба параметра приходят
@@ -1485,6 +1640,7 @@ class PlayerViewModel @Inject constructor(
                     isCatchup = catchupStartMillis != null && catchupEndMillis != null
                 )
                 startHistoryAutosave()
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e
             } catch (e: Exception) { _uiState.value = PlayerUiState.Error(e.message ?: "Ошибка") }
         }
     }
@@ -1808,6 +1964,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     private fun startHistoryAutosave() {
+        historyAutosaveJob?.cancel()
         historyAutosaveJob = viewModelScope.launch {
             while (true) {
                 delay(10_000)
@@ -2078,7 +2235,7 @@ class PlayerViewModel @Inject constructor(
         super.onCleared()
         historyAutosaveJob?.cancel()
         prefetchJob?.cancel()
-        audioLeveler.release()
+        runCatching { getApplication<Application>().unregisterActivityLifecycleCallbacks(appVisibility) }
         com.platinum.ott.core.PlaybackGate.clear()
         // PROMPT_SUBTITLES.md, подзадача 6 — subtitleOrchestrator живёт в
         // SessionGraph (на весь процесс, переиспользуется между экранами

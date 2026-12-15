@@ -80,9 +80,11 @@ class ChannelHealthChecker(
         if (background && com.platinum.ott.core.PlaybackGate.shouldPauseBackgroundProbes()) return@withContext
         // Автоскрытые нерусские каналы не проверяем — их всё равно никто не видит.
         val subscribed = channelDao.getSubscribed().filter { hiddenStore.isVisible(it.id, it.category) && policy?.isAutoHidden(it.id, it.canonicalName, it.category) != true }
+        // Ссылки выключенных источников не проверяем — они всё равно не используются.
+        val disabled = channelStreamDao.disabledSourceIds().toHashSet()
         val due = subscribed
             .flatMap { channelStreamDao.getByChannelId(it.id) }
-            .filter { isDue(it) }
+            .filter { it.sourceId !in disabled && isDue(it) }
 
         // Чанками по MAX_CONCURRENT_CHECKS, не все сразу через
         // awaitAll(due.map{...}) — тот же аргумент, что и в комментарии

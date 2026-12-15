@@ -116,6 +116,8 @@ internal fun TvModal(
     subtitle: String? = null,
     onDismiss: () -> Unit,
     minCell: Dp = 220.dp,
+    maxWidth: Dp = 780.dp,
+    maxHeight: Dp = 480.dp,
     header: (@Composable () -> Unit)? = null,
     content: LazyGridScope.(first: FocusRequester) -> Unit
 ) {
@@ -125,8 +127,8 @@ internal fun TvModal(
             Modifier
                 .swallowOpeningKeyRelease()
                 .fillMaxWidth(0.86f)
-                .widthIn(max = 780.dp)
-                .heightIn(max = 480.dp)
+                .widthIn(max = maxWidth)
+                .heightIn(max = maxHeight)
                 .clip(ZenithShapeLarge)
                 .background(ZenithSurface.copy(alpha = LocalPanelSurfaceAlpha.current))
                 .border(1.dp, ZenithOnSurface.copy(alpha = 0.12f), ZenithShapeLarge)
@@ -246,7 +248,7 @@ internal fun ChannelsMenuDialog(
     // В боковой панели плеера переход в «Источники» недоступен (он уводит с экрана воспроизведения).
     showSources: Boolean = true
 ) {
-    TvModal(title = "Меню каналов", onDismiss = onDismiss, minCell = 320.dp) { first ->
+    TvModal(title = "Меню каналов", onDismiss = onDismiss, minCell = 320.dp, maxWidth = 560.dp, maxHeight = 520.dp) { first ->
         sectionTitle("Действия")
         item {
             TvActionCell(
@@ -462,7 +464,7 @@ internal fun TvSplitModal(
             Modifier
                 .swallowOpeningKeyRelease()
                 .fillMaxWidth(0.92f)
-                .widthIn(max = 880.dp)
+                .widthIn(max = 760.dp)
                 .heightIn(max = 500.dp)
                 .clip(ZenithShapeLarge)
                 .background(ZenithSurface.copy(alpha = LocalPanelSurfaceAlpha.current))
@@ -515,6 +517,7 @@ internal fun CategoryEditorDialog(
         title = name,
         onDismiss = onDismiss,
         minCell = 230.dp,
+        maxWidth = 540.dp,
         header = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(

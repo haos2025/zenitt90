@@ -351,6 +351,8 @@ class PlaylistSourceRepository(
 
     suspend fun setEnabled(sourceId: String, enabled: Boolean) = withContext(Dispatchers.IO) {
         sourceDao.setEnabled(sourceId, enabled)
+        // Каналы выключенного источника исчезают из списка (и возвращаются при включении): готовый список пересобираем.
+        ChannelListCache.invalidate()
     }
 
     // Приоритет — кнопками вверх/вниз, не drag-and-drop (см. обоснование в
@@ -377,7 +379,7 @@ class PlaylistSourceRepository(
         val source = sourceDao.getById(sourceId) ?: return@withContext
         movieDao.deleteBySource(sourceId)
         source.url?.let { url -> if (url.startsWith("file://")) runCatching { File(url.removePrefix("file://")).delete() } }
-        runCatching { bodySnapshotFile(sourceId).delete() }
+        runCatching { deleteBodySnapshots(sourceId) }
         // Каналы источника уходят вместе с ним; неподписанные сироты чистятся, подписанные остаются.
         runCatching { channelMatchingRepository.clearSourceAndCleanOrphans(sourceId) }
         sourceDao.deleteById(sourceId)
@@ -520,7 +522,7 @@ class PlaylistSourceRepository(
                         // Тело плейлиста по ссылке сохраняем рядом со снапшотами файловых источников —
                         // чтобы пересчитать разведение (переопределение группы) без повторной загрузки.
                         if (body.isNotBlank()) {
-                            runCatching { bodySnapshotFile(sourceId).writeText(body) }
+                            runCatching { writeBodySnapshot(sourceId, body) }
                         }
                         processM3uBody(source, sourceId, body)
                     }
@@ -572,10 +574,52 @@ class PlaylistSourceRepository(
     /** «Управление кэшем»: удаляет сохранённые тела плейлистов по ссылке (`<id>.m3u`); файловые снапшоты НЕ трогает. */
     suspend fun clearBodyCache() = withContext(Dispatchers.IO) {
         sourceDao.getAll().filter { it.type == "m3u" && it.url?.startsWith("file://") != true }
-            .forEach { runCatching { bodySnapshotFile(it.id).delete() } }
+            .forEach { runCatching { deleteBodySnapshots(it.id) } }
     }
 
-    private fun bodySnapshotFile(sourceId: String) = File(snapshotDir, "$sourceId.m3u")
+    // Тело плейлиста по ссылке хранится сжатым (.m3u.gz): текст плейлистов сжимается в 8–10 раз, а читается потоково.
+    // Старые несжатые файлы (.m3u) читаются как раньше и сжимаются фоном (compressLegacyBodies).
+    private fun bodySnapshotFile(sourceId: String): File {
+        val gz = File(snapshotDir, "$sourceId.m3u.gz")
+        return if (gz.exists()) gz else File(snapshotDir, "$sourceId.m3u")
+    }
+
+    private fun writeBodySnapshot(sourceId: String, body: String) {
+        val gz = File(snapshotDir, "$sourceId.m3u.gz")
+        val tmp = File(snapshotDir, "$sourceId.m3u.gz.tmp")
+        java.util.zip.GZIPOutputStream(tmp.outputStream().buffered(64 * 1024)).bufferedWriter().use { it.write(body) }
+        if (gz.exists()) gz.delete()
+        if (tmp.renameTo(gz)) File(snapshotDir, "$sourceId.m3u").delete() else tmp.delete()
+    }
+
+    private fun deleteBodySnapshots(sourceId: String) {
+        File(snapshotDir, "$sourceId.m3u.gz").delete()
+        File(snapshotDir, "$sourceId.m3u").delete()
+        File(snapshotDir, "$sourceId.m3u.gz.tmp").delete()
+    }
+
+    /**
+     * Сжимает прежние несжатые тела плейлистов по ссылке и удаляет файлы-сироты (источника уже нет). Файлы локальных
+     * источников (url = file://…) пользователя не трогаются. Возвращает, сколько байт освобождено.
+     */
+    suspend fun compressLegacyBodies(): Long = withContext(Dispatchers.IO) {
+        var saved = 0L
+        snapshotDir.listFiles().orEmpty().filter { it.isFile && it.name.endsWith(".m3u") }.forEach { f ->
+            val id = f.name.removeSuffix(".m3u")
+            val src = sourceDao.getById(id)
+            if (src == null) { saved += f.length(); f.delete(); return@forEach }
+            if (src.url?.startsWith("file://") == true) return@forEach
+            val gz = File(snapshotDir, "$id.m3u.gz")
+            val tmp = File(snapshotDir, "$id.m3u.gz.tmp")
+            runCatching {
+                f.inputStream().buffered(64 * 1024).use { i ->
+                    java.util.zip.GZIPOutputStream(tmp.outputStream().buffered(64 * 1024)).use { o -> i.copyTo(o) }
+                }
+                if (tmp.length() > 0L && tmp.renameTo(gz)) { saved += f.length() - gz.length(); f.delete() } else tmp.delete()
+            }.onFailure { runCatching { tmp.delete() } }
+        }
+        saved
+    }
 
     /**
      * Разбирает тело M3U, разводит записи на каналы и фильмы/сериалы (EntryClassifier) и
@@ -764,6 +808,7 @@ class PlaylistSourceRepository(
                     }
             }
             var httpCode = 0
+            val parseStats = com.platinum.ott.data.playlist.XmltvParseStats()
             val programs = epgClient.newCall(req).execute().use { resp ->
                 httpCode = resp.code
                 if (!resp.isSuccessful) return@use emptyList()
@@ -786,14 +831,25 @@ class PlaylistSourceRepository(
                     XmltvSaxParser.parse(
                         stream, windowStart, windowEnd, accept = accept,
                         onChannelName = { id, name -> xmltvNames.getOrPut(id) { mutableListOf() }.add(name) },
-                        onChannelIcon = { id, src -> xmltvIcons.putIfAbsent(id, src) }
+                        onChannelIcon = { id, src -> xmltvIcons.putIfAbsent(id, src) },
+                        stats = parseStats
                     )
                 } ?: emptyList()
             }
             if (programs.isEmpty()) {
-                report?.add("$shortUrl: " + if (httpCode in 200..299) "файл получен, программ в нужном окне (прошлое по глубине архива … +48 ч) нет" else "HTTP $httpCode")
+                val why = when {
+                    httpCode !in 200..299 -> epgHttpText(httpCode)
+                    parseStats.programmesSeen == 0 -> "файл получен, но передач в нём нет (пустой файл или не XMLTV)"
+                    parseStats.latestEndMillis == 0L ->
+                        "в файле ${parseStats.programmesSeen} передач, но ни один из наших каналов в нём не найден (не совпали tvg-id и названия)"
+                    parseStats.latestEndMillis + shift < now ->
+                        "файл устарел: передачи наших каналов заканчиваются " + java.text.SimpleDateFormat("dd.MM HH:mm", java.util.Locale.getDefault()).format(java.util.Date(parseStats.latestEndMillis + shift)) + " (провайдер давно не обновлял файл)"
+                    else -> "в файле нет передач нужного периода (сейчас … +${EpgWindow.futureHours} ч)"
+                }
+                report?.add("$shortUrl: $why")
                 return false
             }
+            parseStats.error?.let { report?.add("$shortUrl: файл оборван (${epgErrorText(it)}) — использована прочитанная часть, программа может быть неполной") }
             val byXmltv = programs.groupBy { it.channelId }
             val byLower = HashMap<String, String>()
             for (xid in byXmltv.keys) byLower.putIfAbsent(xid.lowercase().trim(), xid)
@@ -804,6 +860,7 @@ class PlaylistSourceRepository(
                 }
             }
             var byId = 0; var byName = 0; var logosAdded = 0
+            val catchupByChannel = epgProgramRepository.catchupDaysByChannel()
             for (ch in channelMatchingRepository.epgChannels()) {
                 // 1) по tvg-id без учёта регистра; 2) по названию (только если по id не нашлось).
                 var xid = ch.tvgId?.let { byLower[it.lowercase().trim()] }
@@ -813,7 +870,10 @@ class PlaylistSourceRepository(
                     xid = EpgNameMatcher.keys(ch.canonicalName).firstNotNullOfOrNull { nameIndex[it] }
                     viaName = xid != null
                 }
-                val list = byXmltv[xid ?: continue] ?: continue
+                val allForChannel = byXmltv[xid ?: continue] ?: continue
+                // Прошлое — по глубине архива именно этого канала (нет архива — 2 ч), а не по самому глубокому архиву в базе.
+                val minEnd = now - EpgWindow.pastMillis(catchupByChannel[ch.id] ?: 0)
+                val list = allForChannel.filter { it.endTimeMillis + shift >= minEnd }.ifEmpty { allForChannel }
                 // Нет логотипа в плейлисте — берём <icon> из XMLTV.
                 if (ch.logo.isNullOrBlank()) {
                     xmltvIcons[xid]?.let { if (channelMatchingRepository.setLogoIfEmpty(ch.id, it)) logosAdded++ }
@@ -822,8 +882,8 @@ class PlaylistSourceRepository(
                     ch.id,
                     list.map { p ->
                         EpgProgramEntity(
-                            id = "${ch.id}:${p.startTimeMillis}", channelId = ch.id, title = p.title,
-                            description = p.description, category = p.category,
+                            id = "${ch.id}:${p.startTimeMillis}", channelId = ch.id, title = EpgWindow.clampTitle(p.title),
+                            description = EpgWindow.clampDescription(p.description), category = EpgWindow.clampCategory(p.category),
                             startTimeMillis = p.startTimeMillis + shift, endTimeMillis = p.endTimeMillis + shift
                         )
                     }
@@ -837,11 +897,34 @@ class PlaylistSourceRepository(
             // Error, не Exception: раньше такой сбой ронял приложение или молча обрывал загрузку.
             report?.add("$shortUrl: не хватило памяти при разборе файла")
             false
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // Отмена задачи не «ошибка источника»: раньше она проглатывалась и попадала в журнал как сбой.
+            throw e
         } catch (e: Exception) {
             // Источник без EPG/с битым XMLTV не должен мешать основному контенту обновиться.
-            report?.add("$shortUrl: ошибка ${e.javaClass.simpleName}: ${e.message?.take(80)}")
+            report?.add("$shortUrl: ${epgErrorText(e)}")
             false
         }
+    }
+
+    private fun epgHttpText(code: Int): String = when (code) {
+        401, 403 -> "доступ запрещён (HTTP $code)"
+        404 -> "файл не найден (HTTP 404)"
+        429 -> "слишком частые запросы (HTTP 429) — повторите позже"
+        in 500..599 -> "сервер не работает (HTTP $code)"
+        else -> "HTTP $code"
+    }
+
+    /** Понятная причина сбоя загрузки/разбора вместо имени класса исключения. */
+    private fun epgErrorText(e: Throwable): String = when (e) {
+        is java.net.SocketTimeoutException -> "сервер не ответил вовремя (таймаут)"
+        is java.net.UnknownHostException -> "адрес не найден (нет сети или DNS)"
+        is javax.net.ssl.SSLException -> "ошибка защищённого соединения"
+        is java.net.ConnectException -> "не удалось подключиться к серверу"
+        is java.io.EOFException, is java.util.zip.ZipException -> "файл повреждён или скачан не полностью"
+        is org.xml.sax.SAXException -> "файл программы повреждён (${e.message?.take(60)})"
+        is java.io.IOException -> "обрыв загрузки (${e.message?.take(60) ?: e.javaClass.simpleName})"
+        else -> "ошибка ${e.javaClass.simpleName}: ${e.message?.take(80)}"
     }
 
     /** Запасные источники: по очереди, пока один из них не даст программу. */
@@ -878,7 +961,7 @@ class PlaylistSourceRepository(
                         .build()
                     epgProbeClient.newCall(req).execute().use { resp ->
                         if (resp.isSuccessful) url to null
-                        else url to "$short: HTTP ${resp.code}"
+                        else url to "$short: ${epgHttpText(resp.code)}"
                     }
                 } catch (e: java.net.SocketTimeoutException) {
                     url to "$short: не отвечает (таймаут)"
@@ -904,6 +987,13 @@ class PlaylistSourceRepository(
     /** Ручной сдвиг времени программы (часы, −12…+12): частая причина «программа не та» — часовой пояс провайдера. */
     fun getEpgShiftHours(): Int = epgPrefs.getInt("epg_shift_hours", 0).coerceIn(-12, 12)
     fun setEpgShiftHours(hours: Int) { epgPrefs.edit().putInt("epg_shift_hours", hours.coerceIn(-12, 12)).apply() }
+    /** Окно хранения программы (см. EpgWindow): вперёд — часы, назад — предел суток. Лишнее стирается сразу. */
+    fun setEpgFutureHours(hours: Int) { EpgWindow.setFutureHours(appContext, hours); trimEpgInBackground() }
+    fun setEpgPastDays(days: Int) { EpgWindow.setPastDaysCap(appContext, days); trimEpgInBackground() }
+    private fun trimEpgInBackground() {
+        backgroundScope.launch { runCatching { epgProgramRepository.cleanupOutsideWindow() } }
+    }
+
     private fun epgShiftMillis(): Long = TimeUnit.HOURS.toMillis(getEpgShiftHours().toLong())
     private fun customEpgUrlList(): List<String> = M3uPlaylistParser.parseEpgUrls(getCustomEpgUrls())
 
@@ -933,6 +1023,29 @@ class PlaylistSourceRepository(
         }
     }
 
+    /**
+     * То же обновление, но с ожиданием и записью итога в статус экрана «Телепрограмма (EPG)». Для фоновой задачи:
+     * раньше она обновляла программу молча, и в настройках оставалась «ошибка» от давней неудачной попытки,
+     * хотя у каналов программа уже была. Если обновление уже идёт, просто выходит.
+     */
+    suspend fun refreshEpgTracked() {
+        if (!epgRunning.compareAndSet(false, true)) return
+        try { runTrackedEpgRefresh() } finally { epgRunning.set(false) }
+    }
+
+    /** Освежает счётчики («каналов с программой», «программ в базе») по факту базы, не трогая итог последнего обновления. */
+    suspend fun refreshEpgStats() {
+        if (epgRunning.get()) return
+        val (programs, channelsWithEpg) = runCatching { epgProgramRepository.stats() }.getOrNull() ?: return
+        val total = runCatching { channelMatchingRepository.epgChannels().size }.getOrDefault(_epgStatus.value.totalChannels)
+        val cur = _epgStatus.value
+        if (cur.running) return
+        _epgStatus.value = if (cur.ok == null && channelsWithEpg > 0) {
+            // Программу загрузила фоновая задача ещё до появления статуса — «Ещё не запускалось» было бы неверно.
+            cur.copy(ok = true, finishedAt = epgPrefs.getLong("last_ok", 0L), programs = programs, channelsWithEpg = channelsWithEpg, totalChannels = total)
+        } else cur.copy(programs = programs, channelsWithEpg = channelsWithEpg, totalChannels = total)
+    }
+
     private suspend fun runTrackedEpgRefresh() {
         val started = System.currentTimeMillis()
         _epgStatus.value = EpgStatus(running = true, lines = listOf("Обновление программы начато…"), startedAt = started)
@@ -940,6 +1053,9 @@ class PlaylistSourceRepository(
         val ok = try {
             refreshEpgOnly(report)
         } catch (e: kotlinx.coroutines.CancellationException) {
+            // Прервали (например, фоновая задача остановлена системой): статус не должен навсегда остаться «Идёт загрузка…».
+            _epgStatus.value = _epgStatus.value.copy(running = false, ok = false, finishedAt = System.currentTimeMillis(),
+                lines = ArrayList(report) + "Обновление прервано")
             throw e
         } catch (e: Exception) {
             report.add("Ошибка: ${e.message}")

@@ -216,7 +216,9 @@ class GetPlayableUrlUseCase(
         // не всегда получает осмысленное название от источника) был
         // human-readable фолбэк вместо голого "Источник N".
         val channel = channelDao.getById(channelId) ?: return emptyList()
-        val streams = channelStreamDao.getByChannelId(channelId)
+        // Ссылки выключенных источников не предлагаем (переключатель в «Источниках»).
+        val disabled = channelStreamDao.disabledSourceIds().toHashSet()
+        val streams = channelStreamDao.getByChannelId(channelId).filter { it.sourceId !in disabled }
         if (streams.isEmpty()) return emptyList()
         return streams
             .sortedWith(compareBy({ CHANNEL_STATUS_RANK[it.lastCheckStatus] ?: 1 }, { it.priority }, { com.platinum.ott.data.repository.ChannelNameParts.parse(it.rawTitle.orEmpty()).qualityRank }))
@@ -245,7 +247,8 @@ class GetPlayableUrlUseCase(
      */
     private suspend fun executeChannelCatchup(channelId: String, window: CatchupWindow): List<StreamVariant> {
         val channel = channelDao.getById(channelId) ?: return emptyList()
-        val streams = channelStreamDao.getByChannelId(channelId).filter { it.catchupDays > 0 }
+        val disabled = channelStreamDao.disabledSourceIds().toHashSet()
+        val streams = channelStreamDao.getByChannelId(channelId).filter { it.catchupDays > 0 && it.sourceId !in disabled }
         if (streams.isEmpty()) return emptyList()
         return streams
             .sortedWith(compareBy({ CHANNEL_STATUS_RANK[it.lastCheckStatus] ?: 1 }, { it.priority }, { com.platinum.ott.data.repository.ChannelNameParts.parse(it.rawTitle.orEmpty()).qualityRank }))

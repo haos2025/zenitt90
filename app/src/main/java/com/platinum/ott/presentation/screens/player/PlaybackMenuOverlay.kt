@@ -204,7 +204,7 @@ fun PlaybackMenuOverlay(
 
             LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(2.dp), contentPadding = PaddingValues(horizontal = ZenithDimens.paddingSM)) {
                 when (tab) {
-                    PlaybackMenuTab.QUALITY -> itemsIndexed(variants, key = { _, v -> v.url }) { i, v ->
+                    PlaybackMenuTab.QUALITY -> itemsIndexed(variants, key = { i, v -> "$i|${v.url}" }) { i, v ->
                         MenuRow(v.quality, v.source, v.url == currentVariant.url, focus = if (i == focusIdx) listFocus else null) { onSelectVariant(v) }
                     }
                     PlaybackMenuTab.AUDIO -> {
