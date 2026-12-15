@@ -135,41 +135,43 @@ object AppLog {
         }.getOrNull()
     }
 
-    private fun exportToDocuments(context: Context, text: String): String? = try {
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-            val resolver = context.contentResolver
-            val collection = android.provider.MediaStore.Files.getContentUri("external")
-            val relative = "${android.os.Environment.DIRECTORY_DOCUMENTS}/$EXPORT_DIR"
-            // Если свой файл от прошлой выгрузки уже есть — перезаписываем его, а не плодим «zenith_log (1).txt».
-            var uri: android.net.Uri? = null
-            resolver.query(
-                collection, arrayOf(android.provider.MediaStore.MediaColumns._ID),
-                "${android.provider.MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${android.provider.MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?",
-                arrayOf(EXPORT_NAME, "$relative%"), null
-            )?.use { c ->
-                if (c.moveToFirst()) uri = android.content.ContentUris.withAppendedId(collection, c.getLong(0))
-            }
-            if (uri == null) {
-                val values = android.content.ContentValues().apply {
-                    put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, EXPORT_NAME)
-                    put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "text/plain")
-                    put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, relative)
+    private fun exportToDocuments(context: Context, text: String): String? {
+        return try {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                val resolver = context.contentResolver
+                val collection = android.provider.MediaStore.Files.getContentUri("external")
+                val relative = "${android.os.Environment.DIRECTORY_DOCUMENTS}/$EXPORT_DIR"
+                // Если свой файл от прошлой выгрузки уже есть — перезаписываем его, а не плодим «zenith_log (1).txt».
+                var uri: android.net.Uri? = null
+                resolver.query(
+                    collection, arrayOf(android.provider.MediaStore.MediaColumns._ID),
+                    "${android.provider.MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${android.provider.MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?",
+                    arrayOf(EXPORT_NAME, "$relative%"), null
+                )?.use { c ->
+                    if (c.moveToFirst()) uri = android.content.ContentUris.withAppendedId(collection, c.getLong(0))
                 }
-                uri = resolver.insert(collection, values)
+                if (uri == null) {
+                    val values = android.content.ContentValues().apply {
+                        put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, EXPORT_NAME)
+                        put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+                        put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, relative)
+                    }
+                    uri = resolver.insert(collection, values)
+                }
+                val target = uri ?: return null
+                resolver.openOutputStream(target, "wt")?.use { it.write(text.toByteArray(Charsets.UTF_8)) } ?: return null
+                "$relative/$EXPORT_NAME"
+            } else {
+                // Android 8–9: общая папка доступна только при разрешении на запись; без него просто уходим в запасной путь.
+                val docs = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOCUMENTS)
+                val dir = File(docs, EXPORT_DIR)
+                if ((dir.isDirectory || dir.mkdirs()) && dir.canWrite()) {
+                    File(dir, EXPORT_NAME).writeText(text)
+                    "${android.os.Environment.DIRECTORY_DOCUMENTS}/$EXPORT_DIR/$EXPORT_NAME"
+                } else null
             }
-            val target = uri ?: return null
-            resolver.openOutputStream(target, "wt")?.use { it.write(text.toByteArray(Charsets.UTF_8)) } ?: return null
-            "$relative/$EXPORT_NAME"
-        } else {
-            // Android 8–9: общая папка доступна только при разрешении на запись; без него просто уходим в запасной путь.
-            val docs = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOCUMENTS)
-            val dir = File(docs, EXPORT_DIR)
-            if ((dir.isDirectory || dir.mkdirs()) && dir.canWrite()) {
-                File(dir, EXPORT_NAME).writeText(text)
-                "${android.os.Environment.DIRECTORY_DOCUMENTS}/$EXPORT_DIR/$EXPORT_NAME"
-            } else null
-        }
-    } catch (_: Throwable) { null }
+        } catch (_: Throwable) { null }
+    }
 
     // ---- формат строки: время \t уровень \t тег \t сообщение (переводы строк и обратные слэши экранированы)
 
