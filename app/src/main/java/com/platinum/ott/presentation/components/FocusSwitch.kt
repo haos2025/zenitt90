@@ -16,11 +16,9 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.ExperimentalTvMaterial3Api
-import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Switch
-import com.platinum.ott.ui.theme.ZenithFocusContainerActive
 
-/** Тумблер для ТВ с хорошо видимым фокусом: подсвеченная «таблетка» с рамкой вокруг переключателя. */
+/** Тумблер для ТВ с хорошо видимым фокусом: «таблетка» с яркой белой рамкой вокруг переключателя (синяя рамка терялась на синей теме). */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun FocusSwitch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifier: Modifier = Modifier) {
@@ -30,8 +28,8 @@ fun FocusSwitch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifie
         modifier
             .onFocusChanged { focused = it.hasFocus }
             .clip(shape)
-            .background(if (focused) ZenithFocusContainerActive else Color.Transparent)
-            .border(if (focused) 2.dp else 0.dp, if (focused) MaterialTheme.colorScheme.primary else Color.Transparent, shape)
+            .background(if (focused) Color.White.copy(alpha = 0.22f) else Color.Transparent)
+            .border(if (focused) 3.dp else 0.dp, if (focused) Color.White else Color.Transparent, shape)
             .padding(6.dp)
     ) {
         Switch(checked = checked, onCheckedChange = onCheckedChange)

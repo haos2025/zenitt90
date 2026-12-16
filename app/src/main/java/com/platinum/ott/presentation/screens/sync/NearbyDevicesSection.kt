@@ -1,5 +1,6 @@
 package com.platinum.ott.presentation.screens.sync
 
+import com.platinum.ott.presentation.components.tvFocus
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -101,7 +102,7 @@ fun NearbyDevicesSection(vm: LocalSyncViewModel) {
     state.notice?.let {
         Spacer(Modifier.height(ZenithDimens.paddingS))
         Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-        TextButton(onClick = { vm.dismissNotice() }) { Text("Понятно") }
+        TextButton(modifier = Modifier.tvFocus(), onClick = { vm.dismissNotice() }) { Text("Понятно") }
     }
     Spacer(Modifier.height(ZenithDimens.paddingM))
 
@@ -133,9 +134,9 @@ fun NearbyDevicesSection(vm: LocalSyncViewModel) {
                     Text("Избранное и история принимаются без вопросов", color = ZenithOnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(ZenithDimens.paddingS)) {
-                    Button(onClick = { vm.sendTo(d, manualAddress) }, enabled = send !is SendUi.Running) { Text("Отправить сюда") }
-                    OutlinedButton(onClick = { vm.startInputTo(d, manualAddress) }) { Text("Ввести на устройстве") }
-                    TextButton(onClick = { forgetTarget = d }) { Text("Забыть") }
+                    Button(modifier = Modifier.tvFocus(), onClick = { vm.sendTo(d, manualAddress) }, enabled = send !is SendUi.Running) { Text("Отправить сюда") }
+                    OutlinedButton(modifier = Modifier.tvFocus(), onClick = { vm.startInputTo(d, manualAddress) }) { Text("Ввести на устройстве") }
+                    TextButton(modifier = Modifier.tvFocus(), onClick = { forgetTarget = d }) { Text("Забыть") }
                 }
             }
         }
@@ -160,17 +161,17 @@ fun NearbyDevicesSection(vm: LocalSyncViewModel) {
         }
         is SendUi.Failed -> {
             Text("«${s.deviceName}»: ${s.message}", color = MaterialTheme.colorScheme.error)
-            TextButton(onClick = { vm.dismissSend() }) { Text("Закрыть") }
+            TextButton(modifier = Modifier.tvFocus(), onClick = { vm.dismissSend() }) { Text("Закрыть") }
         }
         is SendUi.Done -> {
             SendResultCard(s.result)
-            TextButton(onClick = { vm.dismissSend() }) { Text("Закрыть") }
+            TextButton(modifier = Modifier.tvFocus(), onClick = { vm.dismissSend() }) { Text("Закрыть") }
         }
     }
     received?.let { r ->
         Spacer(Modifier.height(ZenithDimens.paddingS))
         ReceivedCard(r)
-        TextButton(onClick = { vm.dismissReceived() }) { Text("Закрыть") }
+        TextButton(modifier = Modifier.tvFocus(), onClick = { vm.dismissReceived() }) { Text("Закрыть") }
     }
     Spacer(Modifier.height(ZenithDimens.paddingM))
 
@@ -244,7 +245,7 @@ fun NearbyDevicesSection(vm: LocalSyncViewModel) {
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(modifier = Modifier.tvFocus(), onClick = {
                     vm.acceptIncoming(
                         AcceptSet(
                             favorites = fav && m.favorites > 0, history = hist && m.history > 0,
@@ -256,7 +257,7 @@ fun NearbyDevicesSection(vm: LocalSyncViewModel) {
                     )
                 }) { Text("Принять") }
             },
-            dismissButton = { TextButton(onClick = { vm.declineIncoming() }) { Text("Отклонить") } }
+            dismissButton = { TextButton(modifier = Modifier.tvFocus(), onClick = { vm.declineIncoming() }) { Text("Отклонить") } }
         )
     }
 
@@ -265,8 +266,8 @@ fun NearbyDevicesSection(vm: LocalSyncViewModel) {
             onDismissRequest = { forgetTarget = null },
             title = { Text("Забыть устройство?") },
             text = { Text("«${d.name}» исчезнет из связанных на этом устройстве. Чтобы снова обмениваться данными, свяжите их заново.") },
-            confirmButton = { TextButton(onClick = { vm.forget(d); forgetTarget = null }) { Text("Забыть") } },
-            dismissButton = { TextButton(onClick = { forgetTarget = null }) { Text("Отмена") } }
+            confirmButton = { TextButton(modifier = Modifier.tvFocus(), onClick = { vm.forget(d); forgetTarget = null }) { Text("Забыть") } },
+            dismissButton = { TextButton(modifier = Modifier.tvFocus(), onClick = { forgetTarget = null }) { Text("Отмена") } }
         )
     }
 }
@@ -299,18 +300,18 @@ fun PairingDialogs(pair: PairUi, vm: LocalSyncViewModel) {
                     }
                 }
             },
-            confirmButton = { if (!p.selfDecided) TextButton(onClick = { vm.confirmPairing(true) }) { Text("Совпадает") } },
-            dismissButton = { TextButton(onClick = { vm.confirmPairing(false) }) { Text(if (p.selfDecided) "Отмена" else "Не совпадает") } }
+            confirmButton = { if (!p.selfDecided) TextButton(modifier = Modifier.tvFocus(), onClick = { vm.confirmPairing(true) }) { Text("Совпадает") } },
+            dismissButton = { TextButton(modifier = Modifier.tvFocus(), onClick = { vm.confirmPairing(false) }) { Text(if (p.selfDecided) "Отмена" else "Не совпадает") } }
         )
         is PairUi.Done -> AlertDialog(
             onDismissRequest = { vm.dismissPair() }, title = { Text("Готово") },
             text = { Text("«${p.peerName}» связано. Теперь можно отправлять данные без кода.") },
-            confirmButton = { TextButton(onClick = { vm.dismissPair() }) { Text("Ок") } }
+            confirmButton = { TextButton(modifier = Modifier.tvFocus(), onClick = { vm.dismissPair() }) { Text("Ок") } }
         )
         is PairUi.Failed -> AlertDialog(
             onDismissRequest = { vm.dismissPair() }, title = { Text("Не получилось") },
             text = { Text(p.message) },
-            confirmButton = { TextButton(onClick = { vm.dismissPair() }) { Text("Ок") } }
+            confirmButton = { TextButton(modifier = Modifier.tvFocus(), onClick = { vm.dismissPair() }) { Text("Ок") } }
         )
     }
 
@@ -335,22 +336,22 @@ private fun InputDialogs(input: InputUi, vm: LocalSyncViewModel) {
                     Column {
                         Text(i.prompt)
                         Spacer(Modifier.height(ZenithDimens.paddingS))
-                        OutlinedTextField(value = text, onValueChange = { if (it.length <= LocalProto.MAX_INPUT_CHARS) text = it }, enabled = !i.sending)
+                        OutlinedTextField(modifier = Modifier.tvFocus(), value = text, onValueChange = { if (it.length <= LocalProto.MAX_INPUT_CHARS) text = it }, enabled = !i.sending)
                     }
                 },
-                confirmButton = { TextButton(onClick = { vm.submitInput(text) }, enabled = text.isNotBlank() && !i.sending) { Text(if (i.sending) "Отправляю…" else "Отправить") } },
-                dismissButton = { TextButton(onClick = { vm.dismissInput() }) { Text("Отмена") } }
+                confirmButton = { TextButton(modifier = Modifier.tvFocus(), onClick = { vm.submitInput(text) }, enabled = text.isNotBlank() && !i.sending) { Text(if (i.sending) "Отправляю…" else "Отправить") } },
+                dismissButton = { TextButton(modifier = Modifier.tvFocus(), onClick = { vm.dismissInput() }) { Text("Отмена") } }
             )
         }
         is InputUi.Done -> AlertDialog(
             onDismissRequest = { vm.dismissInput() }, title = { Text("Готово") },
             text = { Text("Текст отправлен на «${i.deviceName}».") },
-            confirmButton = { TextButton(onClick = { vm.dismissInput() }) { Text("Ок") } }
+            confirmButton = { TextButton(modifier = Modifier.tvFocus(), onClick = { vm.dismissInput() }) { Text("Ок") } }
         )
         is InputUi.Failed -> AlertDialog(
             onDismissRequest = { vm.dismissInput() }, title = { Text("Не получилось") },
             text = { Text("«${i.deviceName}»: ${i.message}") },
-            confirmButton = { TextButton(onClick = { vm.dismissInput() }) { Text("Ок") } }
+            confirmButton = { TextButton(modifier = Modifier.tvFocus(), onClick = { vm.dismissInput() }) { Text("Ок") } }
         )
     }
 }
@@ -358,7 +359,7 @@ private fun InputDialogs(input: InputUi, vm: LocalSyncViewModel) {
 @Composable
 private fun CheckRow(label: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(checked = checked, onCheckedChange = onChange, enabled = enabled)
+        Checkbox(modifier = Modifier.tvFocus(), checked = checked, onCheckedChange = onChange, enabled = enabled)
         Spacer(Modifier.width(8.dp))
         Text(label, style = MaterialTheme.typography.bodyMedium)
     }

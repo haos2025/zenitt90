@@ -1,5 +1,6 @@
 package com.platinum.ott.presentation.screens.home
 
+import com.platinum.ott.navigation.navigateToTab
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -428,9 +429,9 @@ fun HomeScreen(
                             mode = mode, filter = filter,
                             onMode = { feedVm.setMode(it) },
                             onSections = { showSections = true },
-                            onChannels = { navController.navigate("channels") },
-                            onFavorites = { navController.navigate("favorites") },
-                            onHistory = { navController.navigate("history") },
+                            onChannels = { navController.navigateToTab("channels") },
+                            onFavorites = { navController.navigateToTab("favorites") },
+                            onHistory = { navController.navigateToTab("history") },
                             onFilter = { f ->
                                 // «Всё» возвращает основную ленту; «Мой плейлист» — тоже только основная.
                                 if (mode != FeedMode.MAIN && (f == HomeContentFilter.ALL || f == HomeContentFilter.PLAYLIST)) feedVm.setMode(FeedMode.MAIN)

@@ -23,8 +23,14 @@ import androidx.navigation.NavGraph.Companion.findStartDestination
 // записью в стеке, чтобы кнопка "назад" вела на предыдущий фильм/эпизод,
 // а не терялась.
 fun NavHostController.navigateToTab(route: String) {
+    // Корень стека — самый нижний экран, который в нём реально есть. Обычно это стартовый «home», но на ТВ при
+    // выключенном каталоге «home» сразу заменяется на «Каналы» (см. NavSidebar) и в стеке его уже нет: popUpTo по
+    // стартовому экрану тогда ничего не делал, и переходы «Каналы → Настройки → Каналы → Настройки» копились в стеке,
+    // а «Назад» гонял по кругу через те же экраны.
+    val root = currentBackStack.value.firstOrNull { it.destination !is androidx.navigation.NavGraph }?.destination?.id
+        ?: graph.findStartDestination().id
     navigate(route) {
-        popUpTo(graph.findStartDestination().id) { saveState = true }
+        popUpTo(root) { saveState = true }
         launchSingleTop = true
         restoreState = true
     }

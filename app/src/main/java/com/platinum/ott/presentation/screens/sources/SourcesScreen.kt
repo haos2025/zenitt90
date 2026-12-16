@@ -10,19 +10,28 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.draw.scale
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
+import com.platinum.ott.presentation.screens.channels.TvActionCell
+import com.platinum.ott.presentation.screens.channels.TvModal
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -147,7 +156,7 @@ fun SourcesScreen(
         }
 
         Spacer(Modifier.height(ZenithDimens.paddingL))
-        Button(scale = ButtonDefaults.scale(focusedScale = 1f), onClick = onAddSourceClick, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+        Button(scale = ButtonDefaults.scale(focusedScale = 1f), border = ButtonDefaults.border(focusedBorder = Border(BorderStroke(3.dp, Color.White))), onClick = onAddSourceClick, modifier = Modifier.align(Alignment.CenterHorizontally)) {
             Text("+ Добавить источник")
         }
     }
@@ -181,7 +190,7 @@ private fun OpenSourcesCard(status: String?, busy: Boolean, onAdd: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall, color = ZenithOnSurface.copy(alpha = 0.5f)
                 )
             }
-            Button(scale = ButtonDefaults.scale(focusedScale = 1f), onClick = onAdd, enabled = !busy) {
+            Button(scale = ButtonDefaults.scale(focusedScale = 1f), border = ButtonDefaults.border(focusedBorder = Border(BorderStroke(3.dp, Color.White))), onClick = onAdd, enabled = !busy) {
                 Text(if (busy) "Загрузка…" else "Подключить")
             }
         }
@@ -220,11 +229,16 @@ private fun SourceCard(
     // фокус-навигацией Compose (тот же вывод, что и в остальном аудите
     // пульта в этой сессии — см. PlayerScreen.kt/QrScanScreen.kt/
     // PlaybackMenuOverlay.kt).
+    // Строка, в которой сейчас фокус (на тумблере, «Обновить» или «⋮»), подсвечивается целиком светлой рамкой и фоном —
+    // сразу видно, КАКОЙ источник выбран; а сам элемент внутри строки — ярче (см. TvIconButton и FocusSwitch).
+    var rowFocused by remember(item.id) { mutableStateOf(false) }
     Box(
         modifier = Modifier
             .fillMaxWidth()
+            .onFocusChanged { rowFocused = it.hasFocus }
             .clip(ZenithShapeMedium)
-            .background(ZenithSurface)
+            .background(if (rowFocused) ZenithOnSurface.copy(alpha = 0.14f) else ZenithSurface)
+            .border(if (rowFocused) 2.dp else 0.dp, if (rowFocused) ZenithOnSurface.copy(alpha = 0.7f) else Color.Transparent, ZenithShapeMedium)
     ) {
         Row(
             Modifier.padding(ZenithDimens.paddingM).fillMaxWidth(),
@@ -275,16 +289,61 @@ private fun SourceCard(
                 TvIconButton(onClick = onReimportFile, contentDescription = "Переимпортировать файл", icon = Icons.Default.UploadFile)
             }
 
-            Box {
-                TvIconButton(onClick = { showMenu = true }, contentDescription = "Действия", icon = Icons.Default.MoreVert)
-                DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-                    if (item.contentCount > 0) DropdownMenuItem(text = { Text("Настройки на главной") }, onClick = { showMenu = false; onHomeSettings() })
-                    DropdownMenuItem(text = { Text("Изменить название") }, onClick = { showMenu = false; onRename() })
-                    DropdownMenuItem(text = { Text("Приоритет вверх") }, onClick = { showMenu = false; onMoveUp() }, enabled = !item.isFirst)
-                    DropdownMenuItem(text = { Text("Приоритет вниз") }, onClick = { showMenu = false; onMoveDown() }, enabled = !item.isLast)
-                    DropdownMenuItem(text = { Text("Удалить") }, onClick = { showMenu = false; onDelete() })
-                }
-            }
+            TvIconButton(onClick = { showMenu = true }, contentDescription = "Действия", icon = Icons.Default.MoreVert)
+        }
+    }
+
+    if (showMenu) {
+        SourceActionsDialog(
+            item = item,
+            onDismiss = { showMenu = false },
+            onHomeSettings = onHomeSettings,
+            onRename = onRename,
+            onMoveUp = onMoveUp,
+            onMoveDown = onMoveDown,
+            onDelete = onDelete
+        )
+    }
+}
+
+/**
+ * Действия над источником — крупное окно вместо маленького выпадающего меню: у выпадающего тёмный текст на синем фоне
+ * читался плохо и фокус на пунктах был еле виден. Здесь тот же вид, что у «Меню каналов»: широкие кнопки с иконкой,
+ * яркая рамка на выбранной.
+ */
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun SourceActionsDialog(
+    item: SourceUiItem,
+    onDismiss: () -> Unit,
+    onHomeSettings: () -> Unit,
+    onRename: () -> Unit,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    onDelete: () -> Unit
+) {
+    // Фокус при открытии — на первом доступном пункте (недоступные, например «вверх» у первого источника, пропускаются).
+    val hasHome = item.contentCount > 0
+    TvModal(title = item.label, subtitle = "Действия с источником", onDismiss = onDismiss, minCell = 400.dp, maxWidth = 480.dp, maxHeight = 520.dp) { first ->
+        if (hasHome) item {
+            TvActionCell("Настройки на главной", onClick = { onDismiss(); onHomeSettings() }, modifier = Modifier.focusRequester(first), icon = Icons.Default.Home,
+                hint = "Какие группы показывать на главном экране")
+        }
+        item {
+            TvActionCell("Изменить название", onClick = { onDismiss(); onRename() },
+                modifier = if (hasHome) Modifier else Modifier.focusRequester(first), icon = Icons.Default.Edit)
+        }
+        item {
+            TvActionCell("Приоритет вверх", onClick = { onDismiss(); onMoveUp() }, icon = Icons.Default.KeyboardArrowUp,
+                hint = if (item.isFirst) "Уже первый" else "Каналы этого источника будут выбираться раньше", enabled = !item.isFirst)
+        }
+        item {
+            TvActionCell("Приоритет вниз", onClick = { onDismiss(); onMoveDown() }, icon = Icons.Default.KeyboardArrowDown,
+                hint = if (item.isLast) "Уже последний" else "Каналы этого источника будут выбираться позже", enabled = !item.isLast)
+        }
+        item {
+            TvActionCell("Удалить", onClick = { onDismiss(); onDelete() }, icon = Icons.Default.Delete, danger = true,
+                hint = "Потребуется подтверждение")
         }
     }
 }
@@ -322,13 +381,15 @@ private fun TvIconButton(onClick: () -> Unit, contentDescription: String, icon: 
     Box(
         modifier = Modifier
             .size(44.dp)
+            .scale(if (isFocused) 1.12f else 1f)
             .clip(CircleShape)
-            .background(if (isFocused) ZenithFocusContainerActive else Color.Transparent)
+            // В фокусе — сплошной светлый круг с тёмным значком: так кнопку видно с дивана на любом фоне.
+            .background(if (isFocused) Color.White else Color.Transparent)
             .onFocusChanged { isFocused = it.isFocused }
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, contentDescription, tint = ZenithOnSurface)
+        Icon(icon, contentDescription, tint = if (isFocused) Color(0xFF0B1B3A) else ZenithOnSurface)
     }
 }
 
