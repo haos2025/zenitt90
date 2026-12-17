@@ -1,6 +1,8 @@
 package com.platinum.ott.presentation.screens.sync
 
 import com.platinum.ott.presentation.components.tvFocus
+import com.platinum.ott.presentation.components.TvRowCard
+import com.platinum.ott.presentation.components.tvFocusRow
 import com.platinum.ott.ui.theme.ZenithOnSurfaceVariant
 import com.platinum.ott.ui.theme.ZenithOnSurface
 import androidx.compose.foundation.background
@@ -91,8 +93,11 @@ fun SyncPairingScreen(
                 color = ZenithOnSurfaceVariant
             )
             Spacer(Modifier.height(ZenithDimens.paddingS))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Switch(modifier = Modifier.tvFocus(androidx.compose.foundation.shape.RoundedCornerShape(50)), checked = autoSync, onCheckedChange = { viewModel.setAutoSync(it) })
+            Row(
+                Modifier.fillMaxWidth().tvFocusRow().padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Switch(modifier = Modifier.tvFocus(fill = true), checked = autoSync, onCheckedChange = { viewModel.setAutoSync(it) })
                 Spacer(Modifier.width(ZenithDimens.paddingS))
                 Column {
                     Text("Автосинхронизация через сервер", color = ZenithOnSurface)
@@ -188,7 +193,7 @@ fun SyncPairingScreen(
         AlertDialog(
             onDismissRequest = { renameTarget = null },
             title = { Text("Переименовать устройство") },
-            text = { OutlinedTextField(modifier = Modifier.tvFocus(), value = text, onValueChange = { if (it.length <= 64) text = it }, singleLine = true) },
+            text = { OutlinedTextField(modifier = Modifier.tvFocus(androidx.compose.foundation.shape.RoundedCornerShape(8.dp)), value = text, onValueChange = { if (it.length <= 64) text = it }, singleLine = true) },
             confirmButton = {
                 TextButton(modifier = Modifier.tvFocus(), onClick = { viewModel.renameDevice(target.id, text); renameTarget = null }, enabled = text.isNotBlank()) { Text("Сохранить") }
             },
@@ -213,7 +218,7 @@ fun SyncPairingScreen(
 
 @Composable
 private fun DeviceCard(device: DeviceInfo, onRename: () -> Unit, onUnlink: () -> Unit) {
-    Card(Modifier.fillMaxWidth()) {
+    TvRowCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(ZenithDimens.paddingM)) {
             Text(
                 device.name + if (device.isCurrent) " (это устройство)" else "",

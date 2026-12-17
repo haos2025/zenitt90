@@ -1983,7 +1983,7 @@ class PlayerViewModel @Inject constructor(
     fun selectQuality(variant: StreamVariant) {
         val current = _uiState.value as? PlayerUiState.Ready ?: return
         playVariant(variant, exoPlayer.currentPosition)
-        qualityPrefs.setSelectedQuality(variant.quality)
+        // Выбор в плеере действует только на этот просмотр: «Качество по умолчанию» меняется только в настройках.
         _uiState.value = current.copy(currentVariant = variant, showPlaybackMenu = false)
     }
     fun togglePlaybackMenu() { val c = _uiState.value as? PlayerUiState.Ready ?: return; _uiState.value = c.copy(showPlaybackMenu = !c.showPlaybackMenu) }

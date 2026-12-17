@@ -424,7 +424,7 @@ internal fun FeedSettingsDialog(vm: FeedViewModel, onDismiss: (changed: Boolean)
     Dialog(onDismissRequest = { onDismiss(changed) }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(
-                Modifier.fillMaxWidth(0.94f).widthIn(max = 640.dp).fillMaxHeight(0.92f)
+                Modifier.widthIn(max = 640.dp).fillMaxWidth().fillMaxHeight(0.92f)
                     .clip(RoundedCornerShape(16.dp)).background(ZenithSurface).padding(18.dp)
             ) {
                 Text("Настройки ленты", style = MaterialTheme.typography.titleLarge, color = ZenithOnSurface)

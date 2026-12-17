@@ -82,6 +82,26 @@ abstract class ZenithDatabase : RoomDatabase() {
                 "плагины/парсеры ${mb(dirSize(java.io.File(context.filesDir, "plugins")) + dirSize(java.io.File(context.filesDir, "scripts")))}, " +
                 "краш-логи ${mb(dirSize(java.io.File(context.filesDir, "crash_logs")))}"
         }
+        // Из чего складывается «Размер приложения» в настройках Android: APK, распакованные нативные библиотеки и остальное
+        // (в основном скомпилированный системой код, он растёт после запусков).
+        runCatching {
+            val info = context.applicationInfo
+            val apk = (listOf(info.sourceDir) + info.splitSourceDirs.orEmpty()).sumOf { java.io.File(it).length() }
+            val libs = dirSize(java.io.File(info.nativeLibraryDir))
+            val oat = java.io.File(info.sourceDir).parentFile?.let { dirSize(java.io.File(it, "oat")) } ?: 0L
+            val debug = info.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+            val stats = runCatching {
+                val manager = context.getSystemService(Context.STORAGE_STATS_SERVICE) as android.app.usage.StorageStatsManager
+                manager.queryStatsForUid(android.os.storage.StorageManager.UUID_DEFAULT, android.os.Process.myUid())
+            }.getOrNull()
+            out += "Размер (${if (debug) "debug" else "release"}-сборка): APK ${mb(apk)}, нативные библиотеки ${mb(libs)}, " +
+                (if (stats != null) "остальное ${mb((stats.appBytes - apk - libs).coerceAtLeast(0L))}" else "остальное неизвестно") +
+                (if (oat > 0L) " (в том числе видимый скомпилированный код ${mb(oat)})" else "")
+            if (stats != null) {
+                out += "Размер по данным Android: приложение ${mb(stats.appBytes)}, данные ${mb((stats.dataBytes - stats.cacheBytes).coerceAtLeast(0L))}, " +
+                    "кеш ${mb(stats.cacheBytes)}"
+            }
+        }
         return out
     }
 

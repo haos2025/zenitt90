@@ -126,8 +126,10 @@ internal fun TvModal(
         Column(
             Modifier
                 .swallowOpeningKeyRelease()
-                .fillMaxWidth(0.86f)
+                // Порядок важен: widthIn должен стоять ДО fillMaxWidth, иначе ширина всегда берётся от экрана,
+                // а maxWidth не действует.
                 .widthIn(max = maxWidth)
+                .fillMaxWidth()
                 .heightIn(max = maxHeight)
                 .clip(ZenithShapeLarge)
                 .background(ZenithSurface.copy(alpha = LocalPanelSurfaceAlpha.current))
@@ -200,7 +202,7 @@ internal fun TvActionCell(
                 Spacer(Modifier.width(if (compact) 10.dp else 12.dp))
             }
             Column(Modifier.weight(1f)) {
-                Text(label, fontSize = if (compact) 16.sp else 18.sp, color = ZenithOnSurface, maxLines = if (compact) 1 else 2, overflow = TextOverflow.Ellipsis)
+                Text(label, fontSize = if (compact) 16.sp else 18.sp, color = ZenithOnSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (!hint.isNullOrBlank()) {
                     Text(hint, fontSize = if (compact) 12.sp else 13.sp, color = ZenithOnSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
@@ -248,13 +250,14 @@ internal fun ChannelsMenuDialog(
     // В боковой панели плеера переход в «Источники» недоступен (он уводит с экрана воспроизведения).
     showSources: Boolean = true
 ) {
-    TvModal(title = "Меню каналов", onDismiss = onDismiss, minCell = 320.dp, maxWidth = 560.dp, maxHeight = 520.dp) { first ->
+    TvModal(title = "Меню каналов", onDismiss = onDismiss, minCell = 320.dp, maxWidth = 440.dp, maxHeight = 520.dp) { first ->
         sectionTitle("Действия")
         item {
             TvActionCell(
                 if (isChecking) "Проверка источников…" else "Проверить все источники",
                 onClick = { onCheckAll(); onDismiss() },
                 modifier = Modifier.focusRequester(first),
+                compact = true,
                 icon = Icons.Default.Refresh,
                 hint = "Какие каналы сейчас отвечают",
                 enabled = !isChecking
@@ -264,6 +267,7 @@ internal fun ChannelsMenuDialog(
             TvActionCell(
                 if (epgBusy) "Программа загружается…" else "Обновить программу",
                 onClick = { onRefreshEpg(); onDismiss() },
+                compact = true,
                 icon = Icons.Default.Schedule,
                 hint = "Телепрограмма для всех каналов",
                 enabled = !epgBusy
@@ -273,6 +277,7 @@ internal fun ChannelsMenuDialog(
             TvActionCell(
                 if (editMode) "Закончить правку" else "Править каналы",
                 onClick = { onToggleEdit(); onDismiss() },
+                compact = true,
                 icon = Icons.Default.Edit,
                 hint = if (editMode) "Скрытые каналы снова спрячутся" else "Показать скрытые каналы и категории",
                 selected = editMode
@@ -282,6 +287,7 @@ internal fun ChannelsMenuDialog(
             TvActionCell(
                 "Источники",
                 onClick = { onOpenSources(); onDismiss() },
+                compact = true,
                 icon = Icons.Default.Source,
                 hint = "Плейлисты и панели"
             )
@@ -290,13 +296,14 @@ internal fun ChannelsMenuDialog(
             TvActionCell(
                 if (parentalLocked) "Блокировка 18+ и «Особых»: включена" else "Блокировка 18+ и «Особых»: выключена",
                 onClick = { onParental(); onDismiss() },
+                compact = true,
                 icon = Icons.Default.Lock,
                 hint = if (parentalLocked) "Нажмите, чтобы выключить и показать каналы" else "Нажмите, чтобы включить и спрятать каналы",
                 selected = parentalLocked
             )
         }
         item(span = { GridItemSpan(maxLineSpan) }) {
-            TvActionCell("Закрыть", onClick = onDismiss, icon = Icons.Default.Close)
+            TvActionCell("Закрыть", onClick = onDismiss, icon = Icons.Default.Close, compact = true)
         }
     }
 }
@@ -443,7 +450,7 @@ internal fun ChannelEditorDialog(
 @Composable
 private fun InfoLine(label: String, value: String) {
     Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.Top) {
-        Text(label, fontSize = 13.sp, color = ZenithOnSurfaceVariant, modifier = Modifier.width(108.dp))
+        Text(label, fontSize = 13.sp, color = ZenithOnSurfaceVariant, modifier = Modifier.width(100.dp))
         Text(value, fontSize = 14.sp, color = ZenithOnSurface, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
     }
 }
@@ -463,8 +470,8 @@ internal fun TvSplitModal(
         Row(
             Modifier
                 .swallowOpeningKeyRelease()
-                .fillMaxWidth(0.92f)
-                .widthIn(max = 760.dp)
+                .widthIn(max = 640.dp)
+                .fillMaxWidth()
                 .heightIn(max = 500.dp)
                 .clip(ZenithShapeLarge)
                 .background(ZenithSurface.copy(alpha = LocalPanelSurfaceAlpha.current))
@@ -472,10 +479,10 @@ internal fun TvSplitModal(
         ) {
             Column(
                 Modifier
-                    .width(260.dp)
+                    .width(230.dp)
                     .fillMaxHeight()
                     .background(ZenithOnSurface.copy(alpha = 0.05f))
-                    .padding(ZenithDimens.paddingL)
+                    .padding(ZenithDimens.paddingM)
             ) { info() }
             LazyVerticalGrid(
                 columns = GridCells.Fixed(2),
@@ -516,8 +523,8 @@ internal fun CategoryEditorDialog(
     TvModal(
         title = name,
         onDismiss = onDismiss,
-        minCell = 230.dp,
-        maxWidth = 540.dp,
+        minCell = 200.dp,
+        maxWidth = 480.dp,
         header = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
@@ -585,7 +592,7 @@ internal fun CategoryPickerDialog(
     onNew: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    TvModal(title = "Категория канала", subtitle = "«$channelName» — выберите, куда перенести", onDismiss = onDismiss, minCell = 220.dp) { first ->
+    TvModal(title = "Категория канала", subtitle = "«$channelName» — выберите, куда перенести", onDismiss = onDismiss, minCell = 220.dp, maxWidth = 520.dp) { first ->
         item(span = { GridItemSpan(maxLineSpan) }) {
             TvActionCell("Новая категория…", onClick = onNew, modifier = Modifier.focusRequester(first), icon = Icons.Default.CreateNewFolder)
         }
@@ -622,7 +629,7 @@ internal fun TvTextInputDialog(
     onDismiss: () -> Unit
 ) {
     var text by remember { mutableStateOf(initial) }
-    TvModal(title = title, subtitle = subtitle, onDismiss = onDismiss, minCell = 300.dp) { first ->
+    TvModal(title = title, subtitle = subtitle, onDismiss = onDismiss, minCell = 190.dp, maxWidth = 480.dp) { first ->
         item(span = { GridItemSpan(maxLineSpan) }) {
             Box(Modifier.fillMaxWidth().focusRequester(first).focusGroup()) {
                 ChannelSearchField(
@@ -667,7 +674,8 @@ internal fun SimilarChannelsDialog(
         title = "Объединить «${source.canonicalName}»",
         subtitle = "Выберите канал, к которому перейдут его ссылки. Выбранный здесь останется, «${source.canonicalName}» исчезнет.",
         onDismiss = onDismiss,
-        minCell = 600.dp
+        minCell = 600.dp,
+        maxWidth = 560.dp
     ) { first ->
         item(span = { GridItemSpan(maxLineSpan) }) {
             ChannelSearchField(

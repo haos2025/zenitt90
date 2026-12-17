@@ -1,6 +1,8 @@
 package com.platinum.ott.presentation.screens.sync
 
 import com.platinum.ott.presentation.components.tvFocus
+import com.platinum.ott.presentation.components.TvRowCard
+import com.platinum.ott.presentation.components.tvFocusRow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -114,7 +116,7 @@ fun NearbyDevicesSection(vm: LocalSyncViewModel) {
     }
     for (d in state.paired) {
         val nearby = peers.any { it.deviceId == d.id }
-        Card(Modifier.fillMaxWidth().padding(bottom = ZenithDimens.paddingS)) {
+        TvRowCard(Modifier.fillMaxWidth().padding(bottom = ZenithDimens.paddingS)) {
             Column(Modifier.padding(ZenithDimens.paddingM)) {
                 Text(d.name, color = ZenithOnSurface, fontWeight = FontWeight.Bold)
                 Text(
@@ -336,7 +338,7 @@ private fun InputDialogs(input: InputUi, vm: LocalSyncViewModel) {
                     Column {
                         Text(i.prompt)
                         Spacer(Modifier.height(ZenithDimens.paddingS))
-                        OutlinedTextField(modifier = Modifier.tvFocus(), value = text, onValueChange = { if (it.length <= LocalProto.MAX_INPUT_CHARS) text = it }, enabled = !i.sending)
+                        OutlinedTextField(modifier = Modifier.tvFocus(androidx.compose.foundation.shape.RoundedCornerShape(8.dp)), value = text, onValueChange = { if (it.length <= LocalProto.MAX_INPUT_CHARS) text = it }, enabled = !i.sending)
                     }
                 },
                 confirmButton = { TextButton(modifier = Modifier.tvFocus(), onClick = { vm.submitInput(text) }, enabled = text.isNotBlank() && !i.sending) { Text(if (i.sending) "Отправляю…" else "Отправить") } },
@@ -358,7 +360,7 @@ private fun InputDialogs(input: InputUi, vm: LocalSyncViewModel) {
 
 @Composable
 private fun CheckRow(label: String, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().tvFocusRow().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Checkbox(modifier = Modifier.tvFocus(), checked = checked, onCheckedChange = onChange, enabled = enabled)
         Spacer(Modifier.width(8.dp))
         Text(label, style = MaterialTheme.typography.bodyMedium)

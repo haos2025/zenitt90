@@ -1,12 +1,14 @@
 package com.platinum.ott.presentation.screens.sync
 
 import com.platinum.ott.presentation.components.tvFocus
+import com.platinum.ott.presentation.components.tvFocusRow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardOptions
@@ -63,8 +65,11 @@ fun PairingHubSection(hub: PairingHubViewModel, local: LocalSyncViewModel, onLin
             color = ZenithOnSurfaceVariant, style = MaterialTheme.typography.bodySmall
         )
         Spacer(Modifier.height(ZenithDimens.paddingS))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Switch(modifier = Modifier.tvFocus(androidx.compose.foundation.shape.RoundedCornerShape(50)), checked = autoWifi, onCheckedChange = { hub.setAutoWifi(it) })
+        Row(
+            Modifier.fillMaxWidth().tvFocusRow().padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Switch(modifier = Modifier.tvFocus(fill = true), checked = autoWifi, onCheckedChange = { hub.setAutoWifi(it) })
             Spacer(Modifier.width(ZenithDimens.paddingS))
             Column {
                 Text("Автосвязь по Wi-Fi", color = ZenithOnSurface)
@@ -103,7 +108,7 @@ fun PairingHubSection(hub: PairingHubViewModel, local: LocalSyncViewModel, onLin
         Text("Или введите код, показанный на другом устройстве:", color = ZenithOnSurfaceVariant)
         Spacer(Modifier.height(ZenithDimens.paddingS))
         OutlinedTextField(
-            modifier = Modifier.tvFocus(),
+            modifier = Modifier.tvFocus(androidx.compose.foundation.shape.RoundedCornerShape(8.dp)),
             value = entered,
             onValueChange = {
                 // Только буквы и дефис, регистр не важен; 8 букв + дефис.
@@ -140,7 +145,7 @@ fun PairingHubSection(hub: PairingHubViewModel, local: LocalSyncViewModel, onLin
                 color = ZenithOnSurfaceVariant, style = MaterialTheme.typography.bodySmall
             )
             OutlinedTextField(
-                modifier = Modifier.tvFocus(),
+                modifier = Modifier.tvFocus(androidx.compose.foundation.shape.RoundedCornerShape(8.dp)),
                 value = manualAddress, onValueChange = { local.setManualAddress(it) },
                 label = { Text("Адрес, например 192.168.1.5") }, singleLine = true
             )
