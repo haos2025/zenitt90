@@ -107,6 +107,11 @@ fun PlaybackMenuOverlay(
     }
     // Если запомненная вкладка исчезла (сменили канал на тот, где нет субтитров/аудио) — открываем «Качество».
     val tab = if (requestedTab in tabs) requestedTab else PlaybackMenuTab.QUALITY
+    // Короткие значения для заголовков вкладок.
+    val qualityShort = currentResolution?.substringBefore(" ·")?.takeIf { it.isNotBlank() } ?: currentVariant.quality
+    val audioShort = audioTracks.firstOrNull { it.isSelected }?.shortLabel?.takeIf { it.isNotBlank() }
+    val subsShort = if (subtitlesEnabled) (subtitleTracks.firstOrNull { it.isSelected }?.label ?: "Вкл") else "Выкл"
+    val speedShort = if (playbackSpeed == 1f) "1x" else "${playbackSpeed}x"
     val listFocus = remember { FocusRequester() }
     val listState = rememberLazyListState()
     // Индекс строки, на которую ставим фокус при открытии вкладки.
@@ -194,13 +199,19 @@ fun PlaybackMenuOverlay(
                     .padding(3.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                MenuTabButton("Качество", tab == PlaybackMenuTab.QUALITY, Modifier.weight(1f)) { onTabChange(PlaybackMenuTab.QUALITY) }
-                if (audioTracks.isNotEmpty()) MenuTabButton("Аудио", tab == PlaybackMenuTab.AUDIO, Modifier.weight(1f)) { onTabChange(PlaybackMenuTab.AUDIO) }
-                if (showSubtitlesTab) MenuTabButton("Субт.", tab == PlaybackMenuTab.SUBTITLES, Modifier.weight(1f)) { onTabChange(PlaybackMenuTab.SUBTITLES) }
-                MenuTabButton("Скор.", tab == PlaybackMenuTab.SPEED, Modifier.weight(1f)) { onTabChange(PlaybackMenuTab.SPEED) }
+                // Под названием вкладки — что выбрано сейчас: «Аудио / RU 5.1», «Скор. / 1x».
+                MenuTabButton("Качество", qualityShort, tab == PlaybackMenuTab.QUALITY, Modifier.weight(1f)) { onTabChange(PlaybackMenuTab.QUALITY) }
+                if (audioTracks.isNotEmpty()) MenuTabButton("Аудио", audioShort, tab == PlaybackMenuTab.AUDIO, Modifier.weight(1f)) { onTabChange(PlaybackMenuTab.AUDIO) }
+                if (showSubtitlesTab) MenuTabButton("Субт.", subsShort, tab == PlaybackMenuTab.SUBTITLES, Modifier.weight(1f)) { onTabChange(PlaybackMenuTab.SUBTITLES) }
+                MenuTabButton("Скор.", speedShort, tab == PlaybackMenuTab.SPEED, Modifier.weight(1f)) { onTabChange(PlaybackMenuTab.SPEED) }
             }
             Spacer(Modifier.height(ZenithDimens.paddingM))
-            if (tab == PlaybackMenuTab.QUALITY && currentResolution != null) EmptyHint("Сейчас играет: $currentResolution")
+            // Полная подпись текущего выбора для открытой вкладки (во вкладке места мало, там только короткая).
+            when (tab) {
+                PlaybackMenuTab.QUALITY -> if (currentResolution != null) EmptyHint("Сейчас играет: $currentResolution")
+                PlaybackMenuTab.AUDIO -> audioTracks.firstOrNull { it.isSelected }?.let { EmptyHint("Сейчас: ${it.label}") }
+                else -> {}
+            }
 
             LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(2.dp), contentPadding = PaddingValues(horizontal = ZenithDimens.paddingSM)) {
                 when (tab) {
@@ -258,7 +269,7 @@ private fun EmptyHint(text: String) {
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class) @Composable
-private fun MenuTabButton(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun MenuTabButton(label: String, value: String?, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
         modifier = modifier,
@@ -276,7 +287,17 @@ private fun MenuTabButton(label: String, selected: Boolean, modifier: Modifier =
         // узкой 320dp-панели. Отключаем масштаб, оставляем только заливку
         // фона как индикатор — тот же фикс, что и у MenuRow ниже.
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)
-    ) { Text(label, style = MaterialTheme.typography.labelMedium, color = ZenithOnSurface, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) }
+    ) {
+        Column(Modifier.fillMaxWidth().padding(vertical = 6.dp, horizontal = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(label, style = MaterialTheme.typography.labelMedium, color = ZenithOnSurface, maxLines = 1)
+            // Значение — второй, более тихой строкой; на выбранной вкладке (цветная заливка) чуть ярче.
+            if (!value.isNullOrBlank()) Text(
+                value, style = MaterialTheme.typography.labelSmall,
+                color = ZenithOnSurface.copy(alpha = if (selected) 0.85f else 0.5f),
+                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+            )
+        }
+    }
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class) @Composable

@@ -109,6 +109,8 @@ fun PlayerController(
     bufferedPositionMs: Long = 0L,
     subtitlesEnabled: Boolean = false,
     playbackSpeed: Float = 1f,
+    // Значки о реально играющем потоке: «1080p», «H.264», «25 fps», «AC-3 5.1»… Пусто — полоса не показывается.
+    badges: List<String> = emptyList(),
     modifier: Modifier = Modifier
 ) {
     val isLive = kind == PlayerKind.LIVE
@@ -141,6 +143,20 @@ fun PlayerController(
                 Column {
                     if (title.isNotBlank()) Text(title, style = MaterialTheme.typography.titleLarge, color = ZenithOnSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (!subtitle.isNullOrBlank()) Text(subtitle, style = MaterialTheme.typography.labelLarge, color = ZenithOnSurface.copy(alpha = 0.65f), maxLines = 1)
+                    if (badges.isNotEmpty()) Row(
+                        Modifier.padding(top = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        badges.forEach { b ->
+                            Text(
+                                b, style = MaterialTheme.typography.labelMedium, color = ZenithOnSurface.copy(alpha = 0.9f), maxLines = 1,
+                                modifier = Modifier
+                                    .background(Color.White.copy(alpha = 0.14f), androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                 }
             }
 

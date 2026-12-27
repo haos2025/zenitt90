@@ -230,6 +230,14 @@ private fun CategoryPage(
                 SettingsDivider()
                 // Часть IPTV-панелей отсекает незнакомого клиента: если каналы не открываются, попробуйте «Как VLC».
                 CycleSetting("User-Agent для потоков", userAgentMode.title) { viewModel.cycleUserAgent() }
+                SettingsDivider()
+                // Запас на просадки сети: эфир идёт с задержкой, зато реже останавливается.
+                val liveDelay by viewModel.liveDelay.collectAsStateWithLifecycle()
+                CycleSetting("Отставание от прямого эфира", if (liveDelay == 0) "Выкл" else "$liveDelay с") { viewModel.cycleLiveDelay() }
+                SettingsDivider()
+                // Картинка встала без ошибки — плеер сам перезапускает поток (затем другой источник, затем качество ниже).
+                val stallRestart by viewModel.stallRestart.collectAsStateWithLifecycle()
+                CycleSetting("Перезапуск, если картинка встала", if (stallRestart == 0) "Выкл" else "через $stallRestart с") { viewModel.cycleStallRestart() }
             }
             Spacer(Modifier.height(ZenithDimens.paddingM))
             val overlay by viewModel.playerOverlay.collectAsState()
@@ -272,6 +280,12 @@ private fun CategoryPage(
                 SettingsDivider()
                 CycleSetting("Прозрачность панели каналов", "${(panelAlpha * 100).toInt()}%") {
                     viewModel.cycleChannelsPanelAlpha()
+                }
+                SettingsDivider()
+                // «Влево» на канале в панели всегда ведёт к категориям; «Вправо» — по выбору.
+                val panelRight by viewModel.channelsPanelRight.collectAsStateWithLifecycle()
+                CycleSetting("«Вправо» на канале в панели", panelRight.title) {
+                    viewModel.cycleChannelsPanelRight()
                 }
             }
             Spacer(Modifier.height(ZenithDimens.paddingM))

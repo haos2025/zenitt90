@@ -90,17 +90,51 @@ class ChannelHealthChecker(
         // awaitAll(due.map{...}) — тот же аргумент, что и в комментарии
         // у константы выше: ограничиваем реальный параллелизм, а не
         // просто запускаем и забываем.
+        // В журнал — ОДНА итоговая строка за проход, а не строка на каждый поток: раньше сотни строк «Проверка:» заполняли
+        // весь журнал (1000 записей) и вытесняли ошибки и размеры. Подробная строка остаётся только для разовой проверки
+        // одного канала ([checkChannel]).
+        val started = System.currentTimeMillis()
+        val counts = HashMap<Probe, Int>()
+        val failedByHost = HashMap<String, Int>()
+        val deadByHost = HashMap<String, Int>()
+        val totalByHost = HashMap<String, Int>()
         due.chunked(MAX_CONCURRENT_CHECKS).forEach { chunk ->
-            chunk.map { stream -> async { checkOne(stream) } }.awaitAll()
+            chunk.map { stream -> async { stream to checkOne(stream, verbose = false) } }.awaitAll().forEach { (stream, probe) ->
+                counts[probe] = (counts[probe] ?: 0) + 1
+                val host = hostOf(stream.streamUrl)
+                totalByHost[host] = (totalByHost[host] ?: 0) + 1
+                if (probe == Probe.DEAD || probe == Probe.SOFT_FAIL) failedByHost[host] = (failedByHost[host] ?: 0) + 1
+                if (probe == Probe.DEAD) deadByHost[host] = (deadByHost[host] ?: 0) + 1
+            }
+        }
+        if (due.isEmpty()) return@withContext
+        val seconds = (System.currentTimeMillis() - started) / 1000
+        val worstHosts = failedByHost.entries.sortedByDescending { it.value }.take(4)
+            .joinToString(", ") { "${it.key} ${it.value} из ${totalByHost[it.key] ?: it.value}" }
+        com.platinum.ott.core.AppLog.i(
+            "Каналы",
+            "Проверка потоков: проверено ${due.size} за $seconds с — живых ${counts[Probe.ALIVE] ?: 0}, мёртвых (нет такого потока) ${counts[Probe.DEAD] ?: 0}, " +
+                "не ответили ${counts[Probe.SOFT_FAIL] ?: 0}, закрыты/гео ${counts[Probe.BLOCKED] ?: 0}" +
+                if (worstHosts.isNotEmpty()) "; больше всего отказов у: $worstHosts" else ""
+        )
+        // Сразу много «мёртвых» у одного хоста — это сбой сервера, а не десятки умерших каналов; пишем отдельным предупреждением.
+        for ((host, dead) in deadByHost) {
+            val total = totalByHost[host] ?: continue
+            if (dead >= 20 && dead * 100 / total >= 80) {
+                com.platinum.ott.core.AppLog.w("Каналы", "Хост $host ответил «нет такого потока» на $dead из $total потоков за один проход — похоже на сбой сервера, а не на умершие каналы; перепроверка по расписанию")
+            }
         }
     }
 
     /** Разовая проверка одного канала — открыть его настройки/попытаться воспроизвести уже достаточный сигнал "проверь сейчас". */
     suspend fun checkChannel(channelId: String) = withContext(Dispatchers.IO) {
-        channelStreamDao.getByChannelId(channelId).map { stream -> async { checkOne(stream) } }.awaitAll()
+        channelStreamDao.getByChannelId(channelId).map { stream -> async { checkOne(stream, verbose = true) } }.awaitAll()
     }
 
-    private suspend fun checkOne(stream: ChannelStreamEntity) {
+    private fun hostOf(url: String): String =
+        runCatching { java.net.URI(url).host }.getOrNull()?.takeIf { it.isNotBlank() } ?: "?"
+
+    private suspend fun checkOne(stream: ChannelStreamEntity, verbose: Boolean): Probe {
         val result = probe(stream)
         val (status, failures) = when (result) {
             Probe.ALIVE -> "alive" to 0
@@ -114,7 +148,7 @@ class ChannelHealthChecker(
             // Гео/доступ: статус неизвестен, а не «мёртвый»; проверять чаще раза в час незачем.
             Probe.BLOCKED -> "unknown" to stream.consecutiveFailures.coerceAtLeast(2)
         }
-        if (result != Probe.ALIVE) {
+        if (verbose && result != Probe.ALIVE) {
             com.platinum.ott.core.AppLog.i("Каналы", "Проверка: ${stream.rawTitle ?: stream.channelId} → $status (${result.name.lowercase()}) | ${com.platinum.ott.core.AppLog.maskUrl(stream.streamUrl)}")
         }
         channelStreamDao.updateCheckResult(
@@ -123,6 +157,7 @@ class ChannelHealthChecker(
             status = status,
             consecutiveFailures = failures
         )
+        return result
     }
 
     /**

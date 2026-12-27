@@ -5,6 +5,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import com.platinum.ott.core.AppLog
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -101,7 +102,7 @@ enum class PlaybackMenuTab { QUALITY, AUDIO, SUBTITLES, SPEED }
 // immutable value-класс Media3, живёт ровно один снимок Tracks; каждый раз
 // список опций строится заново из СВЕЖЕГО exoPlayer.currentTracks в
 // onTracksChanged, так что устаревшей ссылки быть не может.
-data class TrackOption(val trackGroup: TrackGroup, val trackIndexInGroup: Int, val label: String, val isSelected: Boolean)
+data class TrackOption(val trackGroup: TrackGroup, val trackIndexInGroup: Int, val label: String, val isSelected: Boolean, val shortLabel: String = "")
 
 /**
  * РЕДИЗАЙН (разбор IPTV с нуля — заппинг): показывается на несколько
@@ -288,6 +289,25 @@ class PlayerViewModel @Inject constructor(
 
     private fun streamKey(url: String): String = url.substringBefore('?').hashCode().toString()
 
+    // ---- Источник, выбранный для канала ----
+    // Выбор в плеере запоминается только для этого канала; «Качество по умолчанию» не меняется.
+    private val channelSourcePrefs = application.getSharedPreferences("zenith_channel_source", android.content.Context.MODE_PRIVATE)
+
+    private fun rememberChannelSource(channelId: String, v: StreamVariant) {
+        channelSourcePrefs.edit().putString(channelId, streamKey(v.url) + "\n" + v.quality).apply()
+    }
+
+    /** Ставит запомненный источник первым: остальные остаются запасными. Сначала ищем по ссылке, потом по названию. */
+    private fun preferRememberedSource(channelId: String, variants: List<StreamVariant>): List<StreamVariant> {
+        val saved = channelSourcePrefs.getString(channelId, null) ?: return variants
+        val key = saved.substringBefore('\n')
+        val label = saved.substringAfter('\n')
+        val found = variants.firstOrNull { streamKey(it.url) == key }
+            ?: variants.firstOrNull { it.quality == label }
+            ?: return variants
+        return listOf(found) + variants.filter { it !== found }
+    }
+
     private fun loadDecoderMemory() {
         runCatching {
             val now = System.currentTimeMillis()
@@ -407,6 +427,14 @@ class PlayerViewModel @Inject constructor(
     } catch (_: Exception) {
         null
     }
+    // Журнал остановок на подгрузку (метка «Буфер»).
+    private val bufferingMonitor = com.platinum.ott.core.player.BufferingMonitor(exoPlayer, viewModelScope)
+    // Сторожевой таймер: картинка стоит без ошибки дольше порога (Настройки → Воспроизведение) — лесенка восстановления.
+    private val stallWatchdog = com.platinum.ott.core.player.StallWatchdog(
+        exoPlayer, viewModelScope,
+        thresholdProvider = { com.platinum.ott.core.PlaybackPrefs.stallRestartSec * 1000L },
+        onStall = { frozenMs, buffering -> onStreamStalled(frozenMs, buffering) }
+    ).also { it.start() }
     private val _uiState = MutableStateFlow<PlayerUiState>(PlayerUiState.Loading)
     val uiState: StateFlow<PlayerUiState> = _uiState
 
@@ -432,6 +460,21 @@ class PlayerViewModel @Inject constructor(
     // объяснений. Текст показывает PlayerScreen; null — проблем нет.
     private val _audioIssue = MutableStateFlow<String?>(null)
     val audioIssue: StateFlow<String?> = _audioIssue
+
+    // Значки в шапке плеера (разрешение · кодек · fps · HDR · звук): то, что плеер сообщает о реально играющем потоке.
+    private val _mediaBadges = MutableStateFlow<List<String>>(emptyList())
+    val mediaBadges: StateFlow<List<String>> = _mediaBadges
+
+    /** Пересобрать значки: берём формат, который играет сейчас; если плеер его ещё не назвал — выбранные дорожки. */
+    private fun refreshMediaBadges(tracks: Tracks = exoPlayer.currentTracks) {
+        fun selected(type: Int): Format? {
+            for (g in tracks.groups) if (g.type == type) for (i in 0 until g.length) if (g.isTrackSelected(i)) return g.getTrackFormat(i)
+            return null
+        }
+        val video = exoPlayer.videoFormat ?: selected(C.TRACK_TYPE_VIDEO)
+        val audio = exoPlayer.audioFormat ?: selected(C.TRACK_TYPE_AUDIO)
+        _mediaBadges.value = MediaInfo.badges(video, audio)
+    }
 
     // Раньше PlayerScreen передавал useController=false и не выводил вообще
     // никакого UI управления — PlayerController.kt/PlaybackMenuOverlay.kt
@@ -480,6 +523,11 @@ class PlayerViewModel @Inject constructor(
     private var liveRecoveryStartedAt = 0L
     private var liveRecoveryJob: Job? = null
     private var retryJob: Job? = null
+    // Счётчики повторов в эфире сбрасываются не при первом кадре, а после STABLE_PLAY_MS непрерывной игры: иначе
+    // поток, который играет секунду и обрывается, каждый раз начинал повторы с нуля и долбил сервер по кругу.
+    private var stableJob: Job? = null
+    private var stallRecoveries = 0
+    private var stallCapApplied = false
     private val triedArchiveHosts = mutableSetOf<String>()
 
     // Потоки, для которых при ошибке видеодекодера уже пробовали замену (чтобы не ходить по кругу).
@@ -489,6 +537,7 @@ class PlayerViewModel @Inject constructor(
         const val SERIES_SUBS_AUTO = "auto"
         const val MAX_ARCHIVE_MIRROR_ATTEMPTS = 2
         const val MAX_GENERIC_RETRY_ATTEMPTS = 1
+        const val STABLE_PLAY_MS = 45_000L
         // Прямой эфир: сбои чаще короткие (перезапуск ленты у провайдера, 502/503) — 2–3 повтора с растущей паузой
         // до того, как сдаться или перейти к следующему варианту потока.
         const val MAX_LIVE_RETRY_ATTEMPTS = 3
@@ -588,8 +637,14 @@ class PlayerViewModel @Inject constructor(
                 }
                 // Поток снова играет — счётчики повторов начинаются заново (иначе три сбоя за вечер исчерпали бы их навсегда).
                 if (isPlaying) {
-                    genericRetryAttempts = 0; behindLiveAttempts = 0
-                    liveRecoveryAttempts = 0; liveRecoveryStartedAt = 0L
+                    // Окно восстановления эфира считается от последнего кадра, как раньше; остальные счётчики эфира —
+                    // только после стабильной игры (armStableReset). Для фильмов — сразу, как раньше.
+                    liveRecoveryStartedAt = 0L
+                    if (isLiveNow()) armStableReset()
+                    else {
+                        genericRetryAttempts = 0; behindLiveAttempts = 0; liveRecoveryAttempts = 0
+                        armStableReset()
+                    }
                     // Программный декодер реально заиграл — запоминаем этот поток (и упавший аппаратный декодер).
                     pendingSoftwareKey?.let { rememberSoftwareStream(it); pendingSoftwareKey = null }
                 }
@@ -608,6 +663,7 @@ class PlayerViewModel @Inject constructor(
             // Экран просто зависал без плеера и без единой кнопки — именно
             // то, что было описано как баг ("http 404, ни каких кнопок").
             override fun onPlayerError(error: PlaybackException) {
+                disarmStableReset()
                 val current = _uiState.value as? PlayerUiState.Ready
                 val currentIndex = current?.variants?.indexOf(current.currentVariant) ?: -1
                 val nextVariant = current?.variants?.getOrNull(currentIndex + 1)
@@ -736,7 +792,10 @@ class PlayerViewModel @Inject constructor(
             // вызывается Media3 на каждую смену состава дорожек (новый
             // MediaItem, ответ HLS-манифеста и т.п.) — пересобираем список
             // опций из АКТУАЛЬНОГО снимка, не храним ничего между вызовами.
+            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) { refreshMediaBadges() }
+
             override fun onTracksChanged(tracks: Tracks) {
+                refreshMediaBadges(tracks)
                 var audioGroups = 0
                 var audioSupported = 0
                 val unsupportedMimes = linkedSetOf<String>()
@@ -766,8 +825,12 @@ class PlayerViewModel @Inject constructor(
                             ((format.label == null && format.language == null) ||
                                 format.sampleMimeType == "application/cea-608" || format.sampleMimeType == "application/cea-708")
                         ) continue
-                        val label = format.label ?: format.language?.uppercase() ?: "Дорожка ${i + 1}"
-                        val option = TrackOption(group.mediaTrackGroup, i, label, group.isTrackSelected(i))
+                        val isAudio = group.type == C.TRACK_TYPE_AUDIO
+                        // Аудио: язык, кодек, каналы, битрейт («Русский · AC-3 5.1 · 384 кбит/с»); субтитры — как было.
+                        val label = if (isAudio) MediaInfo.audioLabel(format, i)
+                        else format.label ?: format.language?.uppercase() ?: "Дорожка ${i + 1}"
+                        val option = TrackOption(group.mediaTrackGroup, i, label, group.isTrackSelected(i),
+                            shortLabel = if (isAudio) MediaInfo.audioShort(format, i) else "")
                         when (group.type) {
                             C.TRACK_TYPE_AUDIO -> audio += option
                             C.TRACK_TYPE_TEXT -> subtitles += option
@@ -872,6 +935,72 @@ class PlayerViewModel @Inject constructor(
     // «Капризные» каналы (после сбоя уже возвращались) повторяем настойчивее: +5 попыток и более длинные паузы.
     private fun maxLiveRetries(hasFallback: Boolean) =
         (if (hasFallback) MAX_LIVE_RETRY_WITH_FALLBACK else MAX_LIVE_RETRY_ATTEMPTS) + (if (isFlakyNow()) FLAKY_EXTRA_RETRIES else 0)
+
+    private fun isLiveNow() = currentMovieId.startsWith("ch_") && (_uiState.value as? PlayerUiState.Ready)?.isCatchup != true
+
+    /** Заводим отсчёт «стабильной игры»: 45 с, в которые плеер реально играл, — и счётчики повторов обнуляются. */
+    private fun armStableReset() {
+        if (stableJob?.isActive == true) return
+        stableJob = viewModelScope.launch {
+            var played = 0L
+            while (played < STABLE_PLAY_MS) {
+                delay(5_000L)
+                if (exoPlayer.isPlaying) played += 5_000L
+            }
+            genericRetryAttempts = 0; behindLiveAttempts = 0
+            liveRecoveryAttempts = 0
+            stallRecoveries = 0
+        }
+    }
+
+    private fun disarmStableReset() { stableJob?.cancel(); stableJob = null }
+
+    /**
+     * Картинка встала без ошибки (см. StallWatchdog). Лесенка, пока поток не отыграет стабильно:
+     * 1) перезапуск того же потока; 2) другой источник (если он есть); 3) качество ниже (потолок 720p, затем 480p);
+     * дальше — снова другой источник или перезапуск. Каждый шаг пишется в журнал («Плеер»).
+     */
+    private fun onStreamStalled(frozenMs: Long, buffering: Boolean) {
+        val current = _uiState.value as? PlayerUiState.Ready ?: return
+        disarmStableReset()
+        val n = ++stallRecoveries
+        val live = isLiveNow()
+        val resume = if (live) 0L else exoPlayer.currentPosition
+        val idx = current.variants.indexOf(current.currentVariant)
+        val canSwitch = current.variants.size > 1
+        val what = if (buffering) "подгрузка не заканчивается" else "картинка встала"
+        // Потолок качества: от текущего размера вниз на ступень; null — ниже некуда.
+        val h = exoPlayer.videoSize.height.takeIf { it > 0 } ?: 1080
+        val cap: Pair<Int, Int>? = when { h > 720 -> 1280 to 720; h > 480 -> 854 to 480; else -> null }
+        val step = when {
+            n == 1 -> 1
+            n == 2 -> if (canSwitch) 2 else if (cap != null) 3 else 1
+            n == 3 -> if (cap != null) 3 else if (canSwitch) 2 else 1
+            else -> if (canSwitch) 2 else 1
+        }
+        when (step) {
+            2 -> {
+                val target = current.variants[(idx + 1) % current.variants.size]
+                AppLog.w("Плеер", "Зависание №$n ($what ${frozenMs / 1000} с): переключаюсь на источник ${current.variants.indexOf(target) + 1} из ${current.variants.size}")
+                showStatus("Картинка встала — пробую другой источник", PlayerStatusKind.WARN, autoClearMs = 6_000L)
+                _uiState.value = current.copy(currentVariant = target)
+                playVariant(target, resume)
+            }
+            3 -> {
+                val (w, hh) = cap!!
+                stallCapApplied = true
+                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon().setMaxVideoSize(w, hh).build()
+                AppLog.w("Плеер", "Зависание №$n ($what ${frozenMs / 1000} с): прошу у потока качество не выше ${hh}p")
+                showStatus("Картинка встала — понижаю качество до ${hh}p", PlayerStatusKind.WARN, autoClearMs = 6_000L)
+                playVariant(current.currentVariant, resume)
+            }
+            else -> {
+                AppLog.w("Плеер", "Зависание №$n ($what ${frozenMs / 1000} с): перезапускаю поток")
+                showStatus("Картинка встала — перезапускаю поток", PlayerStatusKind.WARN, autoClearMs = 6_000L)
+                playVariant(current.currentVariant, resume)
+            }
+        }
+    }
 
     private fun retryOrShowError(error: PlaybackException, current: PlayerUiState.Ready, resumePosition: Long) {
         val isLive = currentMovieId.startsWith("ch_") && !current.isCatchup
@@ -1348,6 +1477,7 @@ class PlayerViewModel @Inject constructor(
 
     /** Перед закрытием экрана: пауза (она же досохраняет историю). */
     fun stopForExit() {
+        bufferingMonitor.finish(); stallWatchdog.stop(); disarmStableReset()
         loadJob?.cancel(); liveRecoveryJob?.cancel(); retryJob?.cancel(); bufferingJob?.cancel()
         exoPlayer.pause()
         com.platinum.ott.core.PlaybackGate.clear()
@@ -1425,6 +1555,7 @@ class PlayerViewModel @Inject constructor(
         }
         if (currentMovieId.startsWith("ch_") && ready != null && !ready.isCatchup) {
             liveResumeVariant = ready.currentVariant
+            bufferingMonitor.finish()
             liveRecoveryJob?.cancel(); retryJob?.cancel(); bufferingJob?.cancel()
             exoPlayer.stop()
             com.platinum.ott.core.PlaybackGate.clear()
@@ -1465,6 +1596,7 @@ class PlayerViewModel @Inject constructor(
         // "донашиваться" сюда (см. поля объявления выше).
         archiveMirrorAttempts = 0
         genericRetryAttempts = 0
+        disarmStableReset(); stallRecoveries = 0; stallCapApplied = false
         // Отложенные повторы прошлого канала не должны сработать на новом.
         liveRecoveryJob?.cancel(); retryJob?.cancel()
         liveRecoveryAttempts = 0; liveRecoveryStartedAt = 0L
@@ -1500,7 +1632,8 @@ class PlayerViewModel @Inject constructor(
                 // Данные канала грузим ПАРАЛЛЕЛЬНО со ссылками на поток (раньше — друг за другом, три запроса
                 // к базе подряд до старта воспроизведения).
                 val liveDeferred = if (movieId.startsWith("ch_")) async { runCatching { channelRepository.getById(movieId) }.getOrNull() } else null
-                val variants = getPlayableUrl.execute(movieId, catchupWindow)
+                val foundVariants = getPlayableUrl.execute(movieId, catchupWindow)
+                val variants = if (movieId.startsWith("ch_") && catchupWindow == null) preferRememberedSource(movieId, foundVariants) else foundVariants
                 if (variants.isEmpty()) {
                     // Раньше — голое "Нет потоков", без единой зацепки, какой
                     // из трёх независимых путей получения ссылки
@@ -1778,6 +1911,24 @@ class PlayerViewModel @Inject constructor(
     /** Личный список «Особые» — читаем каждый раз: его правят на экране «Каналы». */
     fun specialChannelIds(): Set<String> = specialStore.ids()
 
+    private val parentalControl = sessionGraph.parentalControl
+
+    /** Закрыта ли категория «Особые» блокировкой (тогда она и всё, что с ней связано, скрыто). */
+    fun specialLocked(): Boolean = parentalControl.locked
+
+    /**
+     * Текущий канал в «Особые» / убрать из них; возвращает короткую надпись для экрана. Пока включена блокировка 18+ и
+     * «Особых», категория скрыта, поэтому действие недоступно — это касается только «Особых», остальное работает всегда.
+     */
+    fun toggleCurrentSpecial(): String {
+        val id = currentMovieId
+        if (!id.startsWith("ch_")) return "«Особые» — только для каналов"
+        if (parentalControl.locked) return "«Особые» скрыты блокировкой"
+        val added = id !in specialStore.ids()
+        specialStore.toggle(id)
+        return if (added) "Канал добавлен в «Особые»" else "Канал убран из «Особых»"
+    }
+
     // «Недавние» из окна «Каналы» — не категория для переключения CH+/CH−: считаем это «Все каналы».
     private fun effectiveZapCategory(): String = _zapCategory.value.let { if (it == "__recent__") ChannelCategoryFilter.ALL else it }
 
@@ -1983,6 +2134,7 @@ class PlayerViewModel @Inject constructor(
     fun selectQuality(variant: StreamVariant) {
         val current = _uiState.value as? PlayerUiState.Ready ?: return
         playVariant(variant, exoPlayer.currentPosition)
+        if (currentMovieId.startsWith("ch_") && !current.isCatchup) rememberChannelSource(currentMovieId, variant)
         // Выбор в плеере действует только на этот просмотр: «Качество по умолчанию» меняется только в настройках.
         _uiState.value = current.copy(currentVariant = variant, showPlaybackMenu = false)
     }
@@ -2216,6 +2368,15 @@ class PlayerViewModel @Inject constructor(
         // общем плеерном MediaSourceFactory, а собственный MediaSource на
         // каждый вызов через setMediaSource(). Структурно исключает гонку
         // заголовков между разными потоками на одном ExoPlayer.
+        // Отставание от эфира (Настройки → Воспроизведение), только для прямого эфира канала; 0 — как раньше.
+        val liveDelaySec = com.platinum.ott.core.PlaybackPrefs.liveDelaySec
+        if (liveDelaySec > 0 && v.source == "Прямой эфир") {
+            mediaItemBuilder.setLiveConfiguration(
+                MediaItem.LiveConfiguration.Builder().setTargetOffsetMs(liveDelaySec * 1000L).build()
+            )
+        }
+        bufferingMonitor.start(currentTitle.ifBlank { currentMovieId }, "${v.source}: ${v.quality}")
+        stallWatchdog.reset()
         val dataSourceFactory = buildDataSourceFactory(effectiveHeaders)
         val mediaSource = DefaultMediaSourceFactory(getApplication<Application>())
             .setDataSourceFactory(dataSourceFactory)
@@ -2233,6 +2394,7 @@ class PlayerViewModel @Inject constructor(
 
     override fun onCleared() {
         super.onCleared()
+        bufferingMonitor.finish(); stallWatchdog.stop()
         historyAutosaveJob?.cancel()
         prefetchJob?.cancel()
         runCatching { getApplication<Application>().unregisterActivityLifecycleCallbacks(appVisibility) }

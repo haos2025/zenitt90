@@ -1,11 +1,16 @@
 package com.platinum.ott.presentation.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -16,19 +21,14 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.compositeOver
-import com.platinum.ott.ui.theme.ZenithOnSurface
-import com.platinum.ott.ui.theme.ZenithShapeMedium
-import com.platinum.ott.ui.theme.ZenithSurface
 
-/**
- * Фокус как в «Источниках»: у кнопок, полей и флажков — белая рамка 3 dp без заливки,
- * у тумблеров — та же рамка с лёгкой подсветкой (fill = true), как у FocusSwitch.
- * На телефоне (без пульта) элемент в фокусе не бывает, и модификатор ничего не меняет.
- */
+// Фокус как в «Источниках»: выделяется только сам элемент. Кнопка — сплошная белая заливка с тёмным
+// текстом, тумблер (FocusSwitch) и флажок — белая рамка вокруг них. Строки и карточки не обводятся.
+// На телефоне (без пульта) элемент в фокусе не бывает, и вид не меняется.
+
+private val FocusedContent = Color(0xFF0B1B3A)
+
+/** Белая рамка для флажков (fill = true) и полей ввода. */
 fun Modifier.tvFocus(shape: Shape = RoundedCornerShape(50), fill: Boolean = false): Modifier = composed {
     var focused by remember { mutableStateOf(false) }
     this
@@ -41,27 +41,38 @@ fun Modifier.tvFocus(shape: Shape = RoundedCornerShape(50), fill: Boolean = fals
         )
 }
 
-/** Мягкая светлая подсветка всей строки, пока фокус на чём-то внутри неё (как строка источника). */
-fun Modifier.tvFocusRow(shape: Shape = ZenithShapeMedium): Modifier = composed {
-    var focused by remember { mutableStateOf(false) }
-    this
-        .onFocusChanged { focused = it.hasFocus }
-        .clip(shape)
-        .background(if (focused) ZenithOnSurface.copy(alpha = 0.14f) else Color.Transparent)
-        .border(if (focused) 2.dp else 0.dp, if (focused) ZenithOnSurface.copy(alpha = 0.7f) else Color.Transparent, shape)
+@Composable
+fun TvButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, content: @Composable RowScope.() -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
+    Button(
+        onClick = onClick, modifier = modifier, enabled = enabled, interactionSource = source,
+        colors = if (focused) ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = FocusedContent)
+        else ButtonDefaults.buttonColors(),
+        content = content
+    )
 }
 
-/** Карточка с той же подсветкой строки. Без фокуса выглядит как обычная Card. */
 @Composable
-fun TvRowCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    var focused by remember { mutableStateOf(false) }
-    Card(
-        modifier = modifier.onFocusChanged { focused = it.hasFocus },
-        colors = if (focused) CardDefaults.cardColors(
-            containerColor = ZenithOnSurface.copy(alpha = 0.14f).compositeOver(ZenithSurface),
-            contentColor = ZenithOnSurface
-        ) else CardDefaults.cardColors(),
-        border = if (focused) BorderStroke(2.dp, ZenithOnSurface.copy(alpha = 0.7f)) else null,
+fun TvTextButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, content: @Composable RowScope.() -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
+    TextButton(
+        onClick = onClick, modifier = modifier, enabled = enabled, interactionSource = source,
+        colors = if (focused) ButtonDefaults.textButtonColors(containerColor = Color.White, contentColor = FocusedContent)
+        else ButtonDefaults.textButtonColors(),
+        content = content
+    )
+}
+
+@Composable
+fun TvOutlinedButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, content: @Composable RowScope.() -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
+    OutlinedButton(
+        onClick = onClick, modifier = modifier, enabled = enabled, interactionSource = source,
+        colors = if (focused) ButtonDefaults.outlinedButtonColors(containerColor = Color.White, contentColor = FocusedContent)
+        else ButtonDefaults.outlinedButtonColors(),
         content = content
     )
 }

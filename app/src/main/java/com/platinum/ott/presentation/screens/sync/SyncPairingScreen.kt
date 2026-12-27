@@ -1,8 +1,9 @@
 package com.platinum.ott.presentation.screens.sync
 
+import com.platinum.ott.presentation.components.FocusSwitch
+import com.platinum.ott.presentation.components.TvTextButton
+import com.platinum.ott.presentation.components.TvButton
 import com.platinum.ott.presentation.components.tvFocus
-import com.platinum.ott.presentation.components.TvRowCard
-import com.platinum.ott.presentation.components.tvFocusRow
 import com.platinum.ott.ui.theme.ZenithOnSurfaceVariant
 import com.platinum.ott.ui.theme.ZenithOnSurface
 import androidx.compose.foundation.background
@@ -82,7 +83,7 @@ fun SyncPairingScreen(
                         "Оно зарегистрировано заново — свяжите устройства снова кодом ниже.",
                     color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall
                 )
-                TextButton(modifier = Modifier.tvFocus(), onClick = { viewModel.dismissLinksLost() }) { Text("Понятно") }
+                TvTextButton(onClick = { viewModel.dismissLinksLost() }) { Text("Понятно") }
                 Spacer(Modifier.height(ZenithDimens.paddingS))
             }
 
@@ -94,10 +95,10 @@ fun SyncPairingScreen(
             )
             Spacer(Modifier.height(ZenithDimens.paddingS))
             Row(
-                Modifier.fillMaxWidth().tvFocusRow().padding(horizontal = 8.dp, vertical = 6.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Switch(modifier = Modifier.tvFocus(fill = true), checked = autoSync, onCheckedChange = { viewModel.setAutoSync(it) })
+                FocusSwitch(checked = autoSync, onCheckedChange = { viewModel.setAutoSync(it) })
                 Spacer(Modifier.width(ZenithDimens.paddingS))
                 Column {
                     Text("Автосинхронизация через сервер", color = ZenithOnSurface)
@@ -119,7 +120,7 @@ fun SyncPairingScreen(
                 is SyncRunState.Failed -> Text(st.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 is SyncRunState.Idle -> {}
             }
-            Button(modifier = Modifier.tvFocus(), onClick = { viewModel.syncNow() }, enabled = syncState !is SyncRunState.Running) {
+            TvButton(onClick = { viewModel.syncNow() }, enabled = syncState !is SyncRunState.Running) {
                 Text("Синхронизировать сейчас")
             }
             reports.firstOrNull()?.let { latest ->
@@ -164,10 +165,10 @@ fun SyncPairingScreen(
             }
             actionMessage?.let {
                 Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                TextButton(modifier = Modifier.tvFocus(), onClick = { viewModel.dismissActionMessage() }) { Text("Скрыть") }
+                TvTextButton(onClick = { viewModel.dismissActionMessage() }) { Text("Скрыть") }
             }
             if (viewModel.isRegistered) {
-                TextButton(modifier = Modifier.tvFocus(), onClick = { viewModel.refreshDevices() }) { Text("Обновить список") }
+                TvTextButton(onClick = { viewModel.refreshDevices() }) { Text("Обновить список") }
             }
 
             Spacer(Modifier.height(24.dp))
@@ -195,9 +196,9 @@ fun SyncPairingScreen(
             title = { Text("Переименовать устройство") },
             text = { OutlinedTextField(modifier = Modifier.tvFocus(androidx.compose.foundation.shape.RoundedCornerShape(8.dp)), value = text, onValueChange = { if (it.length <= 64) text = it }, singleLine = true) },
             confirmButton = {
-                TextButton(modifier = Modifier.tvFocus(), onClick = { viewModel.renameDevice(target.id, text); renameTarget = null }, enabled = text.isNotBlank()) { Text("Сохранить") }
+                TvTextButton(onClick = { viewModel.renameDevice(target.id, text); renameTarget = null }, enabled = text.isNotBlank()) { Text("Сохранить") }
             },
-            dismissButton = { TextButton(modifier = Modifier.tvFocus(), onClick = { renameTarget = null }) { Text("Отмена") } }
+            dismissButton = { TvTextButton(onClick = { renameTarget = null }) { Text("Отмена") } }
         )
     }
     unlinkTarget?.let { target ->
@@ -210,15 +211,15 @@ fun SyncPairingScreen(
                     else "«${target.name}» перестанет получать ваши избранное и историю. Данные на нём останутся."
                 )
             },
-            confirmButton = { TextButton(modifier = Modifier.tvFocus(), onClick = { viewModel.unlinkDevice(target.id); unlinkTarget = null }) { Text("Отвязать") } },
-            dismissButton = { TextButton(modifier = Modifier.tvFocus(), onClick = { unlinkTarget = null }) { Text("Отмена") } }
+            confirmButton = { TvTextButton(onClick = { viewModel.unlinkDevice(target.id); unlinkTarget = null }) { Text("Отвязать") } },
+            dismissButton = { TvTextButton(onClick = { unlinkTarget = null }) { Text("Отмена") } }
         )
     }
 }
 
 @Composable
 private fun DeviceCard(device: DeviceInfo, onRename: () -> Unit, onUnlink: () -> Unit) {
-    TvRowCard(Modifier.fillMaxWidth()) {
+    Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(ZenithDimens.paddingM)) {
             Text(
                 device.name + if (device.isCurrent) " (это устройство)" else "",
@@ -239,8 +240,8 @@ private fun DeviceCard(device: DeviceInfo, onRename: () -> Unit, onUnlink: () ->
                 )
             }
             Row {
-                TextButton(modifier = Modifier.tvFocus(), onClick = onRename) { Text("Переименовать") }
-                TextButton(modifier = Modifier.tvFocus(), onClick = onUnlink) { Text(if (device.isCurrent) "Отвязать это устройство" else "Отвязать") }
+                TvTextButton(onClick = onRename) { Text("Переименовать") }
+                TvTextButton(onClick = onUnlink) { Text(if (device.isCurrent) "Отвязать это устройство" else "Отвязать") }
             }
         }
     }

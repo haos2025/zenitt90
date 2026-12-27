@@ -62,6 +62,24 @@ class ZenithApplication : Application(), ImageLoaderFactory, Configuration.Provi
         com.platinum.ott.data.repository.EpgWindow.load(this)
         setupCrashHandler()
         reportLastCrash()
+        // Замер размера при уходе приложения в фон (после последней остановки экрана): так видно, что выросло за сеанс.
+        registerActivityLifecycleCallbacks(object : android.app.Application.ActivityLifecycleCallbacks {
+            private var started = 0
+            override fun onActivityStarted(activity: android.app.Activity) { started++ }
+            override fun onActivityStopped(activity: android.app.Activity) {
+                started--
+                if (started <= 0 && !activity.isChangingConfigurations) {
+                    CoroutineScope(Dispatchers.IO).launch {
+                        com.platinum.ott.core.StorageMonitor.record(this@ZenithApplication, "фон")
+                    }
+                }
+            }
+            override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) {}
+            override fun onActivityResumed(activity: android.app.Activity) {}
+            override fun onActivityPaused(activity: android.app.Activity) {}
+            override fun onActivitySaveInstanceState(activity: android.app.Activity, outState: android.os.Bundle) {}
+            override fun onActivityDestroyed(activity: android.app.Activity) {}
+        })
         // Раньше ни канал уведомлений не создавался, ни воркер не ставился
         // в очередь — SeriesUpdateWorker.enqueue() существовал, но был
         // мёртвым кодом, вызывавшимся из НИГДЕ.
@@ -94,6 +112,10 @@ class ZenithApplication : Application(), ImageLoaderFactory, Configuration.Provi
                 com.platinum.ott.data.local.ZenithDatabase.getInstance(this@ZenithApplication)
                     .diagnosticReport(this@ZenithApplication).forEach { com.platinum.ott.core.AppLog.i("База", it) }
             }
+            // Убираем то, что приложение само оставило и что не нужно (брошенные временные файлы, разросшийся cache/, большой WAL),
+            // и делаем замер размера: история замеров лежит отдельно от журнала и попадает в шапку выгруженного файла.
+            runCatching { com.platinum.ott.core.StorageMonitor.trim(this@ZenithApplication)?.let { com.platinum.ott.core.AppLog.i("Размер", it) } }
+            com.platinum.ott.core.StorageMonitor.record(this@ZenithApplication, "запуск", force = true)
             com.platinum.ott.worker.EpgRefreshWorker.enqueue(this@ZenithApplication)
             // Автосинхронизация через сервер (работает, только если устройство уже зарегистрировано
             // и она не выключена — см. AutoSyncWorker). Подписку на таблицы делаем вне главного потока.

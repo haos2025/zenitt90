@@ -106,6 +106,8 @@ import java.util.Locale
 private const val ALL_CATEGORY = "__all__"
 private const val FAV_CATEGORY = "__fav__"
 private const val RECENT_CATEGORY = "__recent__"
+/** Значение [ChannelsBrowseScreen] `startCategory`: открыть сразу на «Недавних» (для кнопки пульта «Недавние каналы»). */
+internal const val PANEL_START_RECENT = "__recent__"
 private const val SPECIAL_CATEGORY = "__special__"
 private const val KEY_RECENT = "recent_ids"
 private const val RECENT_LIMIT = 20
@@ -201,6 +203,11 @@ fun ChannelsBrowseScreen(
     // категории строкой чипов сверху, каналы списком, без правой панели сведений. Так возможности панели
     // в оверлее и окна «Каналы» совпадают по построению, а не по копии кода.
     panelMode: Boolean = false,
+    // Только для панели в плеере: с какой категории открыться (null — как запомнено), открыть ли сразу поиск
+    // и что делает «Вправо» на канале (настройка «Вправо на канале в панели»).
+    startCategory: String? = null,
+    startSearch: Boolean = false,
+    rightAction: com.platinum.ott.core.PanelRightAction = com.platinum.ott.core.PanelRightAction.NONE,
     viewModel: ChannelsViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -272,6 +279,8 @@ fun ChannelsBrowseScreen(
     // «Назад» в режиме «Править» сначала выходит из режима.
     BackHandler(enabled = editMode) { onEditModeChange(false) }
     var searchQuery by remember { mutableStateOf("") }
+    // Запрос «открыть поиск и начать ввод»: из кнопки пульта «Поиск каналов» (при открытии панели) и из «Вправо» на канале.
+    var searchOpenRequest by remember { mutableIntStateOf(if (startSearch) 1 else 0) }
     // Поиск применяется с небольшой задержкой (пока печатают — список не перестраивается на каждую букву),
     // а сам отбор идёт в фоновом потоке: раньше на каждое нажатие все каналы разбирались в главном потоке,
     // и экран «замирал» на несколько секунд.
@@ -287,7 +296,7 @@ fun ChannelsBrowseScreen(
         prefs.edit().putString(KEY_RECENT, recents.joinToString(",")).apply()
     }
     // Выбранная категория запоминается (в том числе «Избранные») — после просмотра канала экран возвращается в неё.
-    var selectedCategoryRaw by remember { mutableStateOf(prefs.getString(KEY_CATEGORY, ALL_CATEGORY) ?: ALL_CATEGORY) }
+    var selectedCategoryRaw by remember { mutableStateOf(startCategory ?: prefs.getString(KEY_CATEGORY, ALL_CATEGORY) ?: ALL_CATEGORY) }
     LaunchedEffect(selectedCategoryRaw) { prefs.edit().putString(KEY_CATEGORY, selectedCategoryRaw).apply() }
     val firstRowRequester = remember { FocusRequester() }
     var initialFocusDone by remember { mutableStateOf(false) }
@@ -608,7 +617,7 @@ fun ChannelsBrowseScreen(
                 withFrameNanos { }
             }
             withFrameNanos { }
-            firstRowRequester.safeRequestFocus()
+            if (!startSearch) firstRowRequester.safeRequestFocus()
             initialFocusDone = true
         }
     }
@@ -670,7 +679,7 @@ fun ChannelsBrowseScreen(
                     modifier = Modifier.padding(bottom = ZenithDimens.paddingXS)
                 )
             }
-            ChannelSearchField(query = searchQuery, onChange = { searchQuery = it }, modifier = Modifier.fillMaxWidth(), hint = "Канал или номер")
+            ChannelSearchField(query = searchQuery, onChange = { searchQuery = it }, modifier = Modifier.fillMaxWidth(), hint = "Канал или номер", openRequest = searchOpenRequest)
         }
         if (!panelMode) Row(verticalAlignment = Alignment.CenterVertically) {
             Text(categoryTitle, style = MaterialTheme.typography.titleLarge, color = ZenithOnSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -917,6 +926,37 @@ fun ChannelsBrowseScreen(
                                                 // В панели плеера категории — строка чипов над списком: «Вверх» с первого канала — на выбранный чип.
                                                 else if (e.key == Key.DirectionUp && panelMode && index == 0) {
                                                     focusCategoriesRequest++; true
+                                                }
+                                                // «Влево» на канале в панели — всегда на выбранную категорию (чип в строке категорий).
+                                                else if (e.key == Key.DirectionLeft && panelMode) {
+                                                    focusCategoriesRequest++; true
+                                                }
+                                                // «Вправо» на канале в панели — по настройке («Настройки → Воспроизведение»); «Ничего» — как раньше.
+                                                else if (e.key == Key.DirectionRight && panelMode && rightAction != com.platinum.ott.core.PanelRightAction.NONE) {
+                                                    when (rightAction) {
+                                                        com.platinum.ott.core.PanelRightAction.CHANNEL_MENU -> editorId = ch.id
+                                                        com.platinum.ott.core.PanelRightAction.SEARCH -> searchOpenRequest++
+                                                        com.platinum.ott.core.PanelRightAction.EPG -> onOpenEpg()
+                                                        com.platinum.ott.core.PanelRightAction.NEXT_CATEGORY -> {
+                                                            // Следующая непустая категория по кругу: Все → Избранное → Недавние → Особые → остальные.
+                                                            val raws = buildList {
+                                                                add(ALL_CATEGORY to subscribedChannels.size)
+                                                                add(FAV_CATEGORY to favorites.count { id -> subscribedChannels.any { it.id == id } })
+                                                                add(RECENT_CATEGORY to recents.count { id -> subscribedChannels.any { it.id == id } })
+                                                                if (specialChannels.isNotEmpty()) add(SPECIAL_CATEGORY to specialChannels.size)
+                                                                categoryCounts.forEach { add(it.first to it.second) }
+                                                            }
+                                                            val at = raws.indexOfFirst { it.first == selectedCategory }.coerceAtLeast(0)
+                                                            val next = (1 until raws.size).map { raws[(at + it) % raws.size] }.firstOrNull { it.second > 0 }
+                                                            if (next != null) {
+                                                                selectedCategoryRaw = next.first
+                                                                focusOnCategory = true
+                                                                collapseCategories()
+                                                            }
+                                                        }
+                                                        else -> {}
+                                                    }
+                                                    true
                                                 } else false
                                             }
                                     )
@@ -1546,13 +1586,18 @@ private suspend fun ensureGridVisible(state: LazyGridState, key: Any, index: Int
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-internal fun ChannelSearchField(query: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, hint: String = "Поиск") {
+internal fun ChannelSearchField(
+    query: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, hint: String = "Поиск",
+    // Каждое увеличение значения (> 0) сразу включает ввод и показывает клавиатуру — без лишнего нажатия OK на плашке.
+    openRequest: Int = 0
+) {
     var isEditing by remember { mutableStateOf(false) }
     var gotFocus by remember { mutableStateOf(false) }
     var wasEditing by remember { mutableStateOf(false) }
     val inputRequester = remember { FocusRequester() }
     val idleRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(openRequest) { if (openRequest > 0) { gotFocus = false; wasEditing = true; isEditing = true } }
 
     LaunchedEffect(isEditing) { if (!isEditing && wasEditing) idleRequester.safeRequestFocus() }
 

@@ -73,6 +73,7 @@ fun PlayerScreen(
     preferredVariantUrl: String? = null,
     catchupStartMillis: Long? = null,
     catchupEndMillis: Long? = null,
+    onOpenEpg: () -> Unit = {},
     viewModel: PlayerViewModel = hiltViewModel()
 ) {
     com.platinum.ott.core.platform.KeepScreenOnEffect()
@@ -81,6 +82,7 @@ fun PlayerScreen(
     LaunchedEffect(movieId) { viewModel.loadMovie(movieId, preferredVariantUrl, catchupStartMillis, catchupEndMillis) }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val isPlaying by viewModel.isPlaying.collectAsStateWithLifecycle()
+    val mediaBadges by viewModel.mediaBadges.collectAsStateWithLifecycle()
     // PROMPT_SUBTITLES.md, подзадача 8.
     val autoSubtitleState by viewModel.autoSubtitleState.collectAsStateWithLifecycle()
     val autoSubtitleCues by viewModel.autoSubtitleCues.collectAsStateWithLifecycle()
@@ -96,6 +98,12 @@ fun PlayerScreen(
 
     // Модальные окна оверлея и их данные (null — ещё грузится).
     var modal by remember { mutableStateOf(PlayerModal.NONE) }
+    // Как открыть панель каналов: сразу «Недавние» / сразу с полем поиска (кнопки «Недавние каналы» и «Поиск каналов»).
+    var panelStartRecent by remember { mutableStateOf(false) }
+    var panelStartSearch by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(modal) {
+        if (modal != PlayerModal.CHANNELS) { panelStartRecent = false; panelStartSearch = false }
+    }
     var episodes by remember { mutableStateOf<List<com.platinum.ott.domain.model.Movie>?>(null) }
     var channelsList by remember { mutableStateOf<List<com.platinum.ott.data.repository.ChannelUiItem>?>(null) }
     var programChannel by remember { mutableStateOf<com.platinum.ott.data.repository.ChannelUiItem?>(null) }
@@ -535,6 +543,9 @@ fun PlayerScreen(
                         KeyAction.PREV_CHANNEL -> if (isChannel) viewModel.zapToPreviousChannel() else touchControls()
                         KeyAction.LAST_CHANNEL -> if (isChannel && viewModel.returnToPreviousChannel()) touchControls()
                         KeyAction.CHANNELS_LIST -> if (isChannel) { returnAction = null; modal = PlayerModal.CHANNELS } else touchControls()
+                        KeyAction.CHANNEL_SEARCH -> if (isChannel) { returnAction = null; panelStartSearch = true; panelStartRecent = false; modal = PlayerModal.CHANNELS } else touchControls()
+                        KeyAction.RECENT_CHANNELS -> if (isChannel) { returnAction = null; panelStartRecent = true; panelStartSearch = false; modal = PlayerModal.CHANNELS } else touchControls()
+                        KeyAction.SPECIAL -> if (isChannel) { showSeekToast(viewModel.toggleCurrentSpecial()) } else touchControls()
                         KeyAction.PROGRAM -> if (isChannel) { returnAction = null; modal = PlayerModal.PROGRAM } else touchControls()
                         KeyAction.RESTART_PROGRAM -> if (liveNow) {
                             restartScope.launch { showSeekToast(viewModel.restartCurrentProgram() ?: "С начала передачи") }
@@ -663,6 +674,7 @@ fun PlayerScreen(
                     bufferedPositionMs = if (showBuffered) bufferedPositionMs else 0L,
                     subtitlesEnabled = state.subtitlesEnabled,
                     playbackSpeed = state.playbackSpeed,
+                    badges = mediaBadges,
                     modifier = Modifier.fillMaxSize()
                 )
                 // Тонкая полоска прогресса — видна только пока капсула спрятана
@@ -683,7 +695,10 @@ fun PlayerScreen(
                         onPick = { m -> modal = PlayerModal.NONE; selectedAction = null; viewModel.playEpisode(m.id) }
                     )
                     PlayerModal.CHANNELS -> ChannelsSidePanel(
-                        onPick = { id -> modal = PlayerModal.NONE; selectedAction = null; viewModel.switchToChannelById(id) }
+                        onPick = { id -> modal = PlayerModal.NONE; selectedAction = null; viewModel.switchToChannelById(id) },
+                        startCategory = if (panelStartRecent) com.platinum.ott.presentation.screens.channels.PANEL_START_RECENT else null,
+                        startSearch = panelStartSearch,
+                        onOpenEpg = { modal = PlayerModal.NONE; onOpenEpg() }
                     )
                     PlayerModal.PROGRAM -> ProgramModal(
                         channel = programChannel, programs = programs, nowMs = System.currentTimeMillis(),

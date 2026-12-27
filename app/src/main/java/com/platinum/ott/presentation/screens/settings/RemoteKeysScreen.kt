@@ -65,6 +65,8 @@ import com.platinum.ott.ui.theme.ZenithSurfaceVariant
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun RemoteKeysScreen(viewModel: SettingsViewModel = hiltViewModel()) {
+    val ctxForLock = androidx.compose.ui.platform.LocalContext.current
+    val specialHidden = remember { com.platinum.ott.data.repository.ParentalControl(ctxForLock).locked }
     val overlay by viewModel.playerOverlay.collectAsStateWithLifecycle()
     var ctx by remember { mutableStateOf(KeyContext.LIVE) }
     val firstFocus = remember { FocusRequester() }
@@ -110,7 +112,8 @@ fun RemoteKeysScreen(viewModel: SettingsViewModel = hiltViewModel()) {
                         modifier = Modifier.padding(horizontal = ZenithDimens.paddingSM, vertical = 6.dp))
                     KeyPress.values().forEach { press ->
                         val current = overlay.keyBindings.get(key, ctx, press)
-                        val choices = keyActionChoices(ctx, press)
+                        // «В «Особые»» не предлагаем, пока категория скрыта (блокировка включена); уже назначенное не теряем.
+                        val choices = keyActionChoices(ctx, press).filter { it != KeyAction.SPECIAL || !specialHidden || it == current }
                         val value = if (current == KeyAction.DEFAULT)
                             "По режиму: " + RemoteKeyBindings.legacyAction(key, ctx, overlay.liveArrowMode).title
                         else current.title

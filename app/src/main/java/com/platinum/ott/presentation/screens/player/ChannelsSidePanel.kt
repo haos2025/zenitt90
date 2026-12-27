@@ -45,12 +45,16 @@ private val PANEL_WIDTH = 420.dp
 @Composable
 fun ChannelsSidePanel(
     onPick: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    startCategory: String? = null,
+    startSearch: Boolean = false,
+    onOpenEpg: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val prefs = remember { InterfacePreferences(context.applicationContext) }
     val left = remember { prefs.channelsPanelLeft }
     val alpha = remember { prefs.channelsPanelAlpha }
+    val rightAction = remember { prefs.channelsPanelRightAction }
     // «Править каналы» внутри панели — своё состояние (в окне «Каналы» оно живёт в хабе).
     var editMode by remember { mutableStateOf(false) }
 
@@ -74,7 +78,11 @@ fun ChannelsSidePanel(
                     onEditModeChange = { editMode = it },
                     onAddSourceClick = {},
                     onOpenSources = {},
-                    panelMode = true
+                    panelMode = true,
+                    startCategory = startCategory,
+                    startSearch = startSearch,
+                    rightAction = rightAction,
+                    onOpenEpg = onOpenEpg
                 )
             }
         }

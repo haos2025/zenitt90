@@ -44,6 +44,12 @@ enum class KeyAction(val title: String, val live: Boolean, val vod: Boolean) {
     PREV_CHANNEL("Предыдущий канал", true, false),
     LAST_CHANNEL("Предыдущий просмотренный канал", true, false),
     CHANNELS_LIST("Список каналов", true, false),
+    /** Список каналов сразу с открытым поиском. Работает всегда, не зависит от блокировки и «Особых». */
+    CHANNEL_SEARCH("Поиск каналов", true, false),
+    /** Список каналов сразу на «Недавних». Работает всегда. */
+    RECENT_CHANNELS("Недавние каналы", true, false),
+    /** Текущий канал в «Особые» / убрать. Недоступно, пока включена блокировка 18+ и «Особых» (категория скрыта). */
+    SPECIAL("В «Особые» / убрать", true, false),
     PROGRAM("Программа передач", true, false),
     RESTART_PROGRAM("Передача с начала", true, false),
     EPISODES("Список серий", false, true),

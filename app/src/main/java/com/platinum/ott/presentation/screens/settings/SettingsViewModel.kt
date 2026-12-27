@@ -203,6 +203,22 @@ class SettingsViewModel @Inject constructor(
         com.platinum.ott.core.PlaybackPrefs.videoOutput = next
         _videoOutput.value = next
     }
+    private val _liveDelay = MutableStateFlow(com.platinum.ott.core.PlaybackPrefs.liveDelaySec)
+    val liveDelay: StateFlow<Int> = _liveDelay
+    fun cycleLiveDelay() {
+        val all = com.platinum.ott.core.PlaybackPrefs.liveDelayOptions
+        val next = all[(all.indexOf(_liveDelay.value) + 1) % all.size]
+        com.platinum.ott.core.PlaybackPrefs.liveDelaySec = next
+        _liveDelay.value = next
+    }
+    private val _stallRestart = MutableStateFlow(com.platinum.ott.core.PlaybackPrefs.stallRestartSec)
+    val stallRestart: StateFlow<Int> = _stallRestart
+    fun cycleStallRestart() {
+        val all = com.platinum.ott.core.PlaybackPrefs.stallRestartOptions
+        val next = all[(all.indexOf(_stallRestart.value) + 1) % all.size]
+        com.platinum.ott.core.PlaybackPrefs.stallRestartSec = next
+        _stallRestart.value = next
+    }
     private val _userAgentMode = MutableStateFlow(com.platinum.ott.core.PlaybackPrefs.userAgentMode)
     val userAgentMode: StateFlow<com.platinum.ott.core.PlaybackPrefs.UserAgentMode> = _userAgentMode
     fun cycleUserAgent() {
@@ -215,6 +231,15 @@ class SettingsViewModel @Inject constructor(
     private val _channelsPanelLeft = MutableStateFlow(interfacePreferences.channelsPanelLeft)
     val channelsPanelLeft: StateFlow<Boolean> = _channelsPanelLeft
     fun setChannelsPanelLeft(left: Boolean) { interfacePreferences.channelsPanelLeft = left; _channelsPanelLeft.value = left }
+
+    private val _channelsPanelRight = MutableStateFlow(interfacePreferences.channelsPanelRightAction)
+    val channelsPanelRight: StateFlow<com.platinum.ott.core.PanelRightAction> = _channelsPanelRight
+    fun cycleChannelsPanelRight() {
+        val all = com.platinum.ott.core.PanelRightAction.entries
+        val next = all[(all.indexOf(_channelsPanelRight.value) + 1) % all.size]
+        interfacePreferences.channelsPanelRightAction = next
+        _channelsPanelRight.value = next
+    }
 
     val channelsPanelAlphaSteps = listOf(0.3f, 0.5f, 0.7f, 0.85f, 1f)
     private val _channelsPanelAlpha = MutableStateFlow(interfacePreferences.channelsPanelAlpha)

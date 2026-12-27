@@ -104,6 +104,18 @@ private fun CategoryPage(category: SettingsCategory, navController: NavHostContr
                     Text("User-Agent для потоков", color = ZenithOnSurface, modifier = Modifier.weight(1f))
                     Button(onClick = { viewModel.cycleUserAgent() }) { Text(userAgentMode.title) }
                 }
+                CardDivider()
+                val liveDelay by viewModel.liveDelay.collectAsStateWithLifecycle()
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Отставание от прямого эфира", color = ZenithOnSurface, modifier = Modifier.weight(1f))
+                    Button(onClick = { viewModel.cycleLiveDelay() }) { Text(if (liveDelay == 0) "Выкл" else "$liveDelay с") }
+                }
+                CardDivider()
+                val stallRestart by viewModel.stallRestart.collectAsStateWithLifecycle()
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Перезапуск, если картинка встала", color = ZenithOnSurface, modifier = Modifier.weight(1f))
+                    Button(onClick = { viewModel.cycleStallRestart() }) { Text(if (stallRestart == 0) "Выкл" else "$stallRestart с") }
+                }
             }
             Spacer(Modifier.height(ZenithDimens.paddingM))
             SettingsCard {

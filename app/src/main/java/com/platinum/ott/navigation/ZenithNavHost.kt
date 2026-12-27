@@ -319,7 +319,7 @@ fun ZenithNavHost(startDestination: String, isTV: Boolean, modifier: Modifier = 
             val variantUrl = entry.arguments?.getString("variantUrl")?.ifBlank { null }
             val catchupStart = entry.arguments?.getString("catchupStart")?.toLongOrNull()
             val catchupEnd = entry.arguments?.getString("catchupEnd")?.toLongOrNull()
-            if (isTV) PlayerScreen(movieId = id, preferredVariantUrl = variantUrl, catchupStartMillis = catchupStart, catchupEndMillis = catchupEnd, onBackPressed = { navController.popBackStack() })
+            if (isTV) PlayerScreen(movieId = id, preferredVariantUrl = variantUrl, catchupStartMillis = catchupStart, catchupEndMillis = catchupEnd, onOpenEpg = { navController.navigate("epg_grid") }, onBackPressed = { navController.popBackStack() })
             else PhonePlayerScreen(id, navController, preferredVariantUrl = variantUrl, catchupStartMillis = catchupStart, catchupEndMillis = catchupEnd)
         }
         composable("settings") { if (isTV) SettingsScreen(navController = navController, onCacheManagementClick = { navController.navigate("cache_management") }, onForceOtaUpdateClick = {}, onPluginsClick = { navController.navigate("plugins") }, onSyncClick = { navController.navigate("sync_pairing") }, onSourcesClick = { navController.navigate("sources") }, onEpgClick = { navController.navigate("epg_settings") }, onErrorLogClick = { navController.navigate("error_log") }, onRemoteKeysClick = { navController.navigate("remote_keys") }) else PhoneSettingsScreen(navController) }

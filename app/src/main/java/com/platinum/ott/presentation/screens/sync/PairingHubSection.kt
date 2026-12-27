@@ -1,7 +1,9 @@
 package com.platinum.ott.presentation.screens.sync
 
+import com.platinum.ott.presentation.components.FocusSwitch
+import com.platinum.ott.presentation.components.TvTextButton
+import com.platinum.ott.presentation.components.TvButton
 import com.platinum.ott.presentation.components.tvFocus
-import com.platinum.ott.presentation.components.tvFocusRow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,13 +14,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -66,10 +65,10 @@ fun PairingHubSection(hub: PairingHubViewModel, local: LocalSyncViewModel, onLin
         )
         Spacer(Modifier.height(ZenithDimens.paddingS))
         Row(
-            Modifier.fillMaxWidth().tvFocusRow().padding(horizontal = 8.dp, vertical = 6.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Switch(modifier = Modifier.tvFocus(fill = true), checked = autoWifi, onCheckedChange = { hub.setAutoWifi(it) })
+            FocusSwitch(checked = autoWifi, onCheckedChange = { hub.setAutoWifi(it) })
             Spacer(Modifier.width(ZenithDimens.paddingS))
             Column {
                 Text("Автосвязь по Wi-Fi", color = ZenithOnSurface)
@@ -94,13 +93,13 @@ fun PairingHubSection(hub: PairingHubViewModel, local: LocalSyncViewModel, onLin
                         "сервер: ${if (s.code.server) "да" else "нет"} · Wi-Fi: ${if (s.code.wifi) "да" else "нет"}",
                     color = ZenithOnSurfaceVariant, style = MaterialTheme.typography.bodySmall
                 )
-                TextButton(modifier = Modifier.tvFocus(), onClick = { hub.hideCode(local) }) { Text("Скрыть код") }
+                TvTextButton(onClick = { hub.hideCode(local) }) { Text("Скрыть код") }
             }
             is HubShowState.Error -> {
                 Text(s.message, color = MaterialTheme.colorScheme.error)
-                Button(modifier = Modifier.tvFocus(), onClick = { hub.showCode(local) }) { Text("Показать код") }
+                TvButton(onClick = { hub.showCode(local) }) { Text("Показать код") }
             }
-            is HubShowState.Idle -> Button(modifier = Modifier.tvFocus(), onClick = { hub.showCode(local) }) { Text("Показать код") }
+            is HubShowState.Idle -> TvButton(onClick = { hub.showCode(local) }) { Text("Показать код") }
         }
 
         // ---- ввести код
@@ -120,9 +119,7 @@ fun PairingHubSection(hub: PairingHubViewModel, local: LocalSyncViewModel, onLin
             singleLine = true
         )
         Spacer(Modifier.height(ZenithDimens.paddingS))
-        Button(
-            modifier = Modifier.tvFocus(),
-            onClick = { hub.enterCode(entered, local, manualAddress) },
+        TvButton(onClick = { hub.enterCode(entered, local, manualAddress) },
             enabled = entered.isNotEmpty() && enter !is HubEnterState.Working
         ) { Text("Подключить") }
         Spacer(Modifier.height(ZenithDimens.paddingS))
@@ -138,7 +135,7 @@ fun PairingHubSection(hub: PairingHubViewModel, local: LocalSyncViewModel, onLin
         }
 
         // ---- дополнительно: адрес вручную (если устройство не находится само)
-        TextButton(modifier = Modifier.tvFocus(), onClick = { advanced = !advanced }) { Text(if (advanced) "Дополнительно ▴" else "Дополнительно ▾") }
+        TvTextButton(onClick = { advanced = !advanced }) { Text(if (advanced) "Дополнительно ▴" else "Дополнительно ▾") }
         if (advanced) {
             Text(
                 "Устройство не находится по Wi-Fi? Введите его адрес — код тот же. Этот адрес используется и для отправки данных и ввода на устройстве.",

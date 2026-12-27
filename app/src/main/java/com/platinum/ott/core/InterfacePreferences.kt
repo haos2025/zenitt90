@@ -109,6 +109,14 @@ class InterfacePreferences(context: Context) {
         get() = prefs.getFloat("player_channels_panel_alpha", 0.7f).coerceIn(0.3f, 1f)
         set(value) = prefs.edit().putFloat("player_channels_panel_alpha", value.coerceIn(0.3f, 1f)).apply()
 
+    /**
+     * Что делает «Вправо» на канале в боковой панели «Каналы» (плеер). «Влево» на канале всегда переводит на выбранную
+     * категорию; для «Вправо» по умолчанию [PanelRightAction.NONE] — как было, пока пользователь сам не выберет.
+     */
+    var channelsPanelRightAction: PanelRightAction
+        get() = PanelRightAction.fromKey(prefs.getString("player_channels_panel_right", null))
+        set(value) = prefs.edit().putString("player_channels_panel_right", value.key).apply()
+
     // --- Назначение кнопок пульта (см. core/RemoteKeyBindings.kt) ---
     /** Явно заданные назначения; всё остальное — значения по умолчанию. Битые/устаревшие значения игнорируются. */
     fun remoteKeyBindings(): RemoteKeyBindings {
@@ -138,4 +146,17 @@ class InterfacePreferences(context: Context) {
         controlsHideDelayMs, showProgressStrip, progressStripDp, keepControlsWhenPaused, showBuffered,
         liveArrowMode, backClosesAll, autoPlayNextEpisode, remoteKeyBindings()
     )
+}
+
+/** Действие кнопки «Вправо» на канале в боковой панели «Каналы». */
+enum class PanelRightAction(val key: String, val title: String) {
+    NONE("none", "Ничего"),
+    CHANNEL_MENU("menu", "Меню действий канала"),
+    NEXT_CATEGORY("next_category", "Следующая категория"),
+    SEARCH("search", "Поиск"),
+    EPG("epg", "Телегид");
+
+    companion object {
+        fun fromKey(key: String?): PanelRightAction = entries.firstOrNull { it.key == key } ?: NONE
+    }
 }

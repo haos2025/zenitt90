@@ -125,8 +125,10 @@ object AppLog {
      * файловых менеджеров, но видна по USB с компьютера).
      */
     fun export(context: Context): ExportResult? {
+        // Шапка с размером и историей размера лежит в отдельном файле и не зависит от кольцевого буфера журнала:
+        // что бы ни вытеснило записи, ответ на вопрос «почему вырос размер» в файле останется.
         val text = "Zenith OTT, журнал на ${SimpleDateFormat("dd.MM.yyyy HH:mm:ss", Locale.US).format(Date())}\n\n" +
-            asText(read(1000))
+            StorageMonitor.headerText(context) + asText(read(1000))
         exportToDocuments(context, text)?.let { return ExportResult(it, true) }
         return runCatching {
             val base = context.getExternalFilesDir(null) ?: return null

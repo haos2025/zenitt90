@@ -46,6 +46,14 @@ class EpgCleanupWorker @AssistedInject constructor(
                 com.platinum.ott.data.local.ZenithDatabase.getInstance(applicationContext).compactIfWasteful(applicationContext)
             }?.let { com.platinum.ott.core.AppLog.i("База", it) }
         }
+        // Плановый замер размера (раз в 6 ч, даже если приложение не запускали): ловит рост, который происходит без нас —
+        // например, перекомпиляцию кода системой после перезагрузки. Заодно убирает лишнее в cache/.
+        runCatching {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.platinum.ott.core.StorageMonitor.trim(applicationContext)?.let { com.platinum.ott.core.AppLog.i("Размер", it) }
+                com.platinum.ott.core.StorageMonitor.record(applicationContext, "по расписанию")
+            }
+        }
         Result.success()
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e // отмена задачи — не сбой, в журнал не пишем

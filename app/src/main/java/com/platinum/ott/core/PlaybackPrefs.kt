@@ -26,11 +26,21 @@ object PlaybackPrefs {
     @Volatile private var ua: UserAgentMode = UserAgentMode.ZENITH
     @Volatile private var out: VideoOutput = VideoOutput.TEXTURE
 
+    /** Отставание от прямого эфира, секунды: 0 — выключено (плеер берёт значение из самого потока). */
+    val liveDelayOptions = listOf(0, 15, 30)
+    @Volatile private var delaySec: Int = 0
+
+    /** Через сколько секунд «картинка стоит» плеер перезапускает поток сам; 0 — выключено. */
+    val stallRestartOptions = listOf(0, 10, 15, 30)
+    @Volatile private var stallSec: Int = 15
+
     fun init(context: Context) {
         val p = context.applicationContext.getSharedPreferences("playback_prefs", Context.MODE_PRIVATE)
         prefs = p
         ua = UserAgentMode.of(p.getString("user_agent", null))
         out = VideoOutput.of(p.getString("video_output", null))
+        delaySec = p.getInt("live_delay_sec", 0).takeIf { it in liveDelayOptions } ?: 0
+        stallSec = p.getInt("stall_restart_sec", 15).takeIf { it in stallRestartOptions } ?: 15
     }
 
     var userAgentMode: UserAgentMode
@@ -40,6 +50,14 @@ object PlaybackPrefs {
     var videoOutput: VideoOutput
         get() = out
         set(v) { out = v; prefs?.edit()?.putString("video_output", v.id)?.apply() }
+
+    var liveDelaySec: Int
+        get() = delaySec
+        set(v) { delaySec = v; prefs?.edit()?.putInt("live_delay_sec", v)?.apply() }
+
+    var stallRestartSec: Int
+        get() = stallSec
+        set(v) { stallSec = v; prefs?.edit()?.putInt("stall_restart_sec", v)?.apply() }
 
     /** Общий User-Agent для запросов к потокам, если канал не задал свой. */
     val userAgent: String get() = ua.value
