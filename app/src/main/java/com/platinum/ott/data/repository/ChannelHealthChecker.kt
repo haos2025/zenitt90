@@ -29,6 +29,10 @@ private const val CHECK_TIMEOUT_SECONDS = 6L
 // воспроизведению, ради которого весь health-check и затевался.
 private const val MAX_CONCURRENT_CHECKS = 4
 
+/** Массовый отказ одного хоста: «нет такого потока» на столько потоков и на столько процентов своих за один проход. */
+private const val MASS_DEAD_MIN = 20
+private const val MASS_DEAD_PERCENT = 80
+
 /**
  * PROMPT_IPTV_FOUNDATION.md, подзадача "health-check" — тот же принцип
  * backoff/изоляции, что и на бэкенде (plugins/health.py, call_with_isolation),
@@ -75,7 +79,7 @@ class ChannelHealthChecker(
      * расписанию), и напрямую из UI ("Проверить сейчас", следующий
      * коммит ChannelsViewModel).
      */
-    suspend fun checkSubscribedChannels(background: Boolean = false) = withContext(Dispatchers.IO) {
+    suspend fun checkSubscribedChannels(background: Boolean = false): Unit = withContext(Dispatchers.IO) {
         // Фоновая проверка не занимает подключения, пока пользователь смотрит канал с одним источником (см. PlaybackGate).
         if (background && com.platinum.ott.core.PlaybackGate.shouldPauseBackgroundProbes()) return@withContext
         // Автоскрытые нерусские каналы не проверяем — их всё равно никто не видит.
@@ -98,14 +102,27 @@ class ChannelHealthChecker(
         val failedByHost = HashMap<String, Int>()
         val deadByHost = HashMap<String, Int>()
         val totalByHost = HashMap<String, Int>()
+        // Сначала опрашиваем все потоки и только потом записываем статусы: нужно увидеть картину по хостам целиком,
+        // чтобы массовый отказ одного сервера не превратился в десятки «мёртвых» каналов.
+        val results = ArrayList<Pair<ChannelStreamEntity, Probe>>(due.size)
         due.chunked(MAX_CONCURRENT_CHECKS).forEach { chunk ->
-            chunk.map { stream -> async { stream to checkOne(stream, verbose = false) } }.awaitAll().forEach { (stream, probe) ->
+            chunk.map { stream -> async { stream to probe(stream) } }.awaitAll().forEach { (stream, probe) ->
+                results.add(stream to probe)
                 counts[probe] = (counts[probe] ?: 0) + 1
                 val host = hostOf(stream.streamUrl)
                 totalByHost[host] = (totalByHost[host] ?: 0) + 1
                 if (probe == Probe.DEAD || probe == Probe.SOFT_FAIL) failedByHost[host] = (failedByHost[host] ?: 0) + 1
                 if (probe == Probe.DEAD) deadByHost[host] = (deadByHost[host] ?: 0) + 1
             }
+        }
+        // Хост, который за один проход ответил «нет такого потока» на 20+ потоков и на 80%+ своих, — это сбой сервера,
+        // а не десятки умерших каналов: такие потоки получают «неизвестно» и перепроверяются по обычному расписанию.
+        val massDeadHosts = deadByHost.filter { (host, dead) ->
+            val total = totalByHost[host] ?: return@filter false
+            dead >= MASS_DEAD_MIN && dead * 100 / total >= MASS_DEAD_PERCENT
+        }.keys
+        results.forEach { (stream, result) ->
+            applyResult(stream, result, verbose = false, massFailure = result == Probe.DEAD && hostOf(stream.streamUrl) in massDeadHosts)
         }
         if (due.isEmpty()) return@withContext
         val seconds = (System.currentTimeMillis() - started) / 1000
@@ -117,18 +134,18 @@ class ChannelHealthChecker(
                 "не ответили ${counts[Probe.SOFT_FAIL] ?: 0}, закрыты/гео ${counts[Probe.BLOCKED] ?: 0}" +
                 if (worstHosts.isNotEmpty()) "; больше всего отказов у: $worstHosts" else ""
         )
-        // Сразу много «мёртвых» у одного хоста — это сбой сервера, а не десятки умерших каналов; пишем отдельным предупреждением.
-        for ((host, dead) in deadByHost) {
+        // Массовый отказ одного хоста — отдельным предупреждением (статусы этих потоков выше не менялись на «мёртвый»).
+        for (host in massDeadHosts) {
+            val dead = deadByHost[host] ?: continue
             val total = totalByHost[host] ?: continue
-            if (dead >= 20 && dead * 100 / total >= 80) {
-                com.platinum.ott.core.AppLog.w("Каналы", "Хост $host ответил «нет такого потока» на $dead из $total потоков за один проход — похоже на сбой сервера, а не на умершие каналы; перепроверка по расписанию")
-            }
+            com.platinum.ott.core.AppLog.w("Каналы", "Хост $host ответил «нет такого потока» на $dead из $total потоков за один проход — похоже на сбой сервера: эти потоки не помечены мёртвыми, перепроверка по расписанию")
         }
     }
 
     /** Разовая проверка одного канала — открыть его настройки/попытаться воспроизвести уже достаточный сигнал "проверь сейчас". */
-    suspend fun checkChannel(channelId: String) = withContext(Dispatchers.IO) {
+    suspend fun checkChannel(channelId: String): Unit = withContext(Dispatchers.IO) {
         channelStreamDao.getByChannelId(channelId).map { stream -> async { checkOne(stream, verbose = true) } }.awaitAll()
+        Unit
     }
 
     private fun hostOf(url: String): String =
@@ -136,9 +153,15 @@ class ChannelHealthChecker(
 
     private suspend fun checkOne(stream: ChannelStreamEntity, verbose: Boolean): Probe {
         val result = probe(stream)
+        applyResult(stream, result, verbose, massFailure = false)
+        return result
+    }
+
+    /** Записывает результат проверки. [massFailure] — «мёртвый» от хоста с массовым отказом: статус «неизвестно», счётчик неудач не растёт. */
+    private suspend fun applyResult(stream: ChannelStreamEntity, result: Probe, verbose: Boolean, massFailure: Boolean) {
         val (status, failures) = when (result) {
             Probe.ALIVE -> "alive" to 0
-            Probe.DEAD -> "dead" to stream.consecutiveFailures + 1
+            Probe.DEAD -> if (massFailure) "unknown" to stream.consecutiveFailures else "dead" to stream.consecutiveFailures + 1
             // Одиночный таймаут (слабый Wi-Fi, секундная перегрузка раздатчика) не должен ставить «мёртвый» и перебивать
             // ручной priority: «dead» — только со второй неудачи подряд.
             Probe.SOFT_FAIL -> {
@@ -157,7 +180,6 @@ class ChannelHealthChecker(
             status = status,
             consecutiveFailures = failures
         )
-        return result
     }
 
     /**
