@@ -14,8 +14,15 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -97,6 +104,8 @@ import com.platinum.ott.ui.theme.ZenithFocusContainerActive
 import com.platinum.ott.ui.theme.CardSection
 import com.platinum.ott.ui.theme.CardStyle
 import com.platinum.ott.ui.theme.LocalAppearance
+import com.platinum.ott.ui.theme.MotionSettings
+import com.platinum.ott.ui.theme.ZenithDurationMedium
 import com.platinum.ott.ui.theme.ZenithOnSurface
 import com.platinum.ott.ui.theme.ZenithShapeSmall
 import java.text.SimpleDateFormat
@@ -207,7 +216,8 @@ fun ChannelsBrowseScreen(
     // и что делает «Вправо» на канале (настройка «Вправо на канале в панели»).
     startCategory: String? = null,
     startSearch: Boolean = false,
-    rightAction: com.platinum.ott.core.PanelRightAction = com.platinum.ott.core.PanelRightAction.NONE,
+    leftAction: com.platinum.ott.core.PanelKeyAction = com.platinum.ott.core.PanelKeyAction.TO_CATEGORIES,
+    rightAction: com.platinum.ott.core.PanelKeyAction = com.platinum.ott.core.PanelKeyAction.EPG,
     viewModel: ChannelsViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -231,6 +241,30 @@ fun ChannelsBrowseScreen(
     // Состояние запоминается: раньше при каждом входе на экран (и после возврата из плеера) панель раскрывалась заново,
     // хотя пользователь её свернул. «Влево» у края каналов раскрывает её и это тоже запоминается.
     var categoriesVisible by remember { mutableStateOf(panelMode || !prefs.getBoolean(KEY_CATS_COLLAPSED, false)) }
+    // Сворачивание категорий: «Авто» — плавно, пока приставка справляется; два заметных подвисания подряд
+    // (кадр дольше 120 мс) — дальше мгновенно. «Анимации: Выкл» всегда мгновенно.
+    val ifPrefs = remember { com.platinum.ott.core.InterfacePreferences(context.applicationContext) }
+    val catsMode = remember { ifPrefs.catsCollapseMode }
+    var catsSlow by remember { mutableStateOf(ifPrefs.catsCollapseSlow) }
+    val smoothCats = MotionSettings.mode != MotionSettings.OFF && when (catsMode) { 1 -> true; 2 -> false; else -> !catsSlow }
+    var catsFirst by remember { mutableStateOf(true) }
+    var catsSlowHits by remember { mutableIntStateOf(0) }
+    LaunchedEffect(categoriesVisible) {
+        if (catsFirst) { catsFirst = false; return@LaunchedEffect }
+        if (panelMode || catsMode != 0 || catsSlow || !smoothCats) return@LaunchedEffect
+        var last = withFrameNanos { it }
+        val until = last + 450_000_000L
+        var worst = 0L
+        while (last < until) {
+            val t = withFrameNanos { it }
+            worst = maxOf(worst, t - last)
+            last = t
+        }
+        if (worst > 120_000_000L) {
+            catsSlowHits++
+            if (catsSlowHits >= 2) { catsSlow = true; ifPrefs.catsCollapseSlow = true }
+        } else catsSlowHits = 0
+    }
     var focusCategoriesRequest by remember { mutableIntStateOf(0) }
     val selectedCatRequester = remember { FocusRequester() }
     // Режим «захвата»: канал двигают стрелками; [grabOrigin] — место до захвата (для отмены).
@@ -730,63 +764,57 @@ fun ChannelsBrowseScreen(
                 }
             }
         } else {
+            fun stepCategory(delta: Int) {
+                val raws = buildList {
+                    add(ALL_CATEGORY to subscribedChannels.size)
+                    add(FAV_CATEGORY to favorites.count { id -> subscribedChannels.any { it.id == id } })
+                    add(RECENT_CATEGORY to recents.count { id -> subscribedChannels.any { it.id == id } })
+                    if (specialChannels.isNotEmpty()) add(SPECIAL_CATEGORY to specialChannels.size)
+                    categoryCounts.forEach { add(it.first to it.second) }
+                }
+                val n = raws.size
+                val at = raws.indexOfFirst { it.first == selectedCategory }.coerceAtLeast(0)
+                // Ближайшая непустая категория в нужную сторону по кругу.
+                val next = (1 until n).map { raws[((at + delta * it) % n + n) % n] }.firstOrNull { it.second > 0 }
+                if (next != null) {
+                    selectedCategoryRaw = next.first
+                    focusOnCategory = true
+                    collapseCategories()
+                }
+            }
+            // Действие кнопки «Влево»/«Вправо» на канале в панели; false — кнопка не обработана (обычный переход фокуса).
+            fun runPanelAction(action: com.platinum.ott.core.PanelKeyAction, ch: ChannelUiItem): Boolean {
+                when (action) {
+                    com.platinum.ott.core.PanelKeyAction.NONE -> return false
+                    com.platinum.ott.core.PanelKeyAction.TO_CATEGORIES -> focusCategoriesRequest++
+                    com.platinum.ott.core.PanelKeyAction.CHANNEL_MENU -> editorId = ch.id
+                    com.platinum.ott.core.PanelKeyAction.NEXT_CATEGORY -> stepCategory(1)
+                    com.platinum.ott.core.PanelKeyAction.PREV_CATEGORY -> stepCategory(-1)
+                    com.platinum.ott.core.PanelKeyAction.SEARCH -> searchOpenRequest++
+                    com.platinum.ott.core.PanelKeyAction.RECENT -> {
+                        if (recents.any { id -> subscribedChannels.any { it.id == id } }) {
+                            selectedCategoryRaw = RECENT_CATEGORY
+                            focusOnCategory = true
+                            collapseCategories()
+                        }
+                    }
+                    com.platinum.ott.core.PanelKeyAction.SPECIAL -> toggleSpecial(ch.id)
+                    com.platinum.ott.core.PanelKeyAction.FAVORITE -> toggleFavorite(ch.id)
+                    com.platinum.ott.core.PanelKeyAction.EPG -> onOpenEpg()
+                }
+                return true
+            }
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                 // Ширина панелей — доля экрана в разумных пределах.
                 val categoriesWidth = (maxWidth * 0.25f).coerceIn(190.dp, 270.dp)
                 val detailsWidth = (maxWidth * 0.36f).coerceIn(260.dp, 440.dp)
 
+                Box(Modifier.fillMaxSize()) {
                 Row(Modifier.fillMaxSize()) {
                     if (!panelMode) {
-                    // 1. Категории: выбираются фокусом; OK/«Вправо» — спрятать панель и перейти к каналам.
-                    AnimatedVisibility(
-                        visible = categoriesVisible,
-                        enter = expandHorizontally(),
-                        exit = shrinkHorizontally()
-                    ) {
-                        Box(Modifier.width(categoriesWidth + ZenithDimens.paddingL).fillMaxHeight().padding(end = ZenithDimens.paddingL)) {
-                            LazyVerticalGrid(
-                                state = catGridState,
-                                columns = GridCells.Fixed(1),
-                                modifier = Modifier.fillMaxHeight(),
-                                verticalArrangement = Arrangement.spacedBy(ZenithDimens.paddingXS),
-                                horizontalArrangement = Arrangement.spacedBy(ZenithDimens.paddingXS)
-                            ) {
-                                item(key = "all") {
-                                    CategoryRow("Все каналы", subscribedChannels.size, selectedCategory == ALL_CATEGORY, icon = Icons.Default.Apps,
-                                        requester = if (selectedCategory == ALL_CATEGORY) selectedCatRequester else null,
-                                        onPick = { selectedCategoryRaw = ALL_CATEGORY; focusOnCategory = true; if (it) collapseCategories() })
-                                }
-                                item(key = "fav") {
-                                    CategoryRow("Избранное", favorites.count { id -> subscribedChannels.any { it.id == id } }, selectedCategory == FAV_CATEGORY, icon = Icons.Default.Star,
-                                        requester = if (selectedCategory == FAV_CATEGORY) selectedCatRequester else null,
-                                        onPick = { selectedCategoryRaw = FAV_CATEGORY; focusOnCategory = true; if (it) collapseCategories() })
-                                }
-                                item(key = "recent") {
-                                    CategoryRow("Недавние", recents.count { id -> subscribedChannels.any { it.id == id } }, selectedCategory == RECENT_CATEGORY, icon = Icons.Default.History,
-                                        requester = if (selectedCategory == RECENT_CATEGORY) selectedCatRequester else null,
-                                        onPick = { selectedCategoryRaw = RECENT_CATEGORY; focusOnCategory = true; if (it) collapseCategories() })
-                                }
-                                if (specialChannels.isNotEmpty()) item(key = "special") {
-                                    CategoryRow("Особые", specialChannels.size, selectedCategory == SPECIAL_CATEGORY, icon = Icons.Default.Favorite,
-                                        requester = if (selectedCategory == SPECIAL_CATEGORY) selectedCatRequester else null,
-                                        onPick = { selectedCategoryRaw = SPECIAL_CATEGORY; focusOnCategory = true; if (it) collapseCategories() })
-                                }
-                                gridItems(categoryCounts, key = { "c_" + it.first }) { (category, count, hidden) ->
-                                    // Долгое OK — редактор категории; в «Править» его открывает и обычное OK.
-                                    CategoryRow(
-                                        title = category, count = count, selected = selectedCategory == category,
-                                        icon = categoryIcon(category),
-                                        hiddenMark = editMode && hidden,
-                                        grabbed = catGrab == category,
-                                        requester = if (selectedCategory == category) selectedCatRequester else null,
-                                        onClick = if (editMode) { { categoryEditor = category } } else null,
-                                        onLongClick = { categoryEditor = category },
-                                        onPick = { selectedCategoryRaw = category; focusOnCategory = true; if (it) collapseCategories() }
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    // Место под категории резервируется сразу (одним пересчётом сетки), а сама панель категорий
+                    // выезжает поверх только за счёт смещения и прозрачности — без пересчёта сетки на каждом кадре.
+                    Box(Modifier.width(if (categoriesVisible) categoriesWidth + ZenithDimens.paddingL else 56.dp).fillMaxHeight()) {
                     // Свёрнутая панель категорий: узкая колонка значков, выбранная подсвечена; «Влево» у края — развернуть.
                     if (!categoriesVisible) {
                         val railItems = buildList {
@@ -812,6 +840,7 @@ fun ChannelsBrowseScreen(
                                 }
                             }
                         }
+                    }
                     }
                     } // конец «if (!panelMode)»: в панели категории — чипы внутри колонки каналов
                     // 2. Каналы.
@@ -927,37 +956,10 @@ fun ChannelsBrowseScreen(
                                                 else if (e.key == Key.DirectionUp && panelMode && index == 0) {
                                                     focusCategoriesRequest++; true
                                                 }
-                                                // «Влево» на канале в панели — всегда на выбранную категорию (чип в строке категорий).
-                                                else if (e.key == Key.DirectionLeft && panelMode) {
-                                                    focusCategoriesRequest++; true
-                                                }
-                                                // «Вправо» на канале в панели — по настройке («Настройки → Воспроизведение»); «Ничего» — как раньше.
-                                                else if (e.key == Key.DirectionRight && panelMode && rightAction != com.platinum.ott.core.PanelRightAction.NONE) {
-                                                    when (rightAction) {
-                                                        com.platinum.ott.core.PanelRightAction.CHANNEL_MENU -> editorId = ch.id
-                                                        com.platinum.ott.core.PanelRightAction.SEARCH -> searchOpenRequest++
-                                                        com.platinum.ott.core.PanelRightAction.EPG -> onOpenEpg()
-                                                        com.platinum.ott.core.PanelRightAction.NEXT_CATEGORY -> {
-                                                            // Следующая непустая категория по кругу: Все → Избранное → Недавние → Особые → остальные.
-                                                            val raws = buildList {
-                                                                add(ALL_CATEGORY to subscribedChannels.size)
-                                                                add(FAV_CATEGORY to favorites.count { id -> subscribedChannels.any { it.id == id } })
-                                                                add(RECENT_CATEGORY to recents.count { id -> subscribedChannels.any { it.id == id } })
-                                                                if (specialChannels.isNotEmpty()) add(SPECIAL_CATEGORY to specialChannels.size)
-                                                                categoryCounts.forEach { add(it.first to it.second) }
-                                                            }
-                                                            val at = raws.indexOfFirst { it.first == selectedCategory }.coerceAtLeast(0)
-                                                            val next = (1 until raws.size).map { raws[(at + it) % raws.size] }.firstOrNull { it.second > 0 }
-                                                            if (next != null) {
-                                                                selectedCategoryRaw = next.first
-                                                                focusOnCategory = true
-                                                                collapseCategories()
-                                                            }
-                                                        }
-                                                        else -> {}
-                                                    }
-                                                    true
-                                                } else false
+                                                // «Влево» / «Вправо» на канале в панели — по настройке (общий список действий).
+                                                else if (panelMode && e.key == Key.DirectionLeft) runPanelAction(leftAction, ch)
+                                                else if (panelMode && e.key == Key.DirectionRight) runPanelAction(rightAction, ch)
+                                                else false
                                             }
                                     )
                                 }
@@ -981,6 +983,59 @@ fun ChannelsBrowseScreen(
                     }
                     }
                 }
+                if (!panelMode) {
+                    AnimatedVisibility(
+                        visible = categoriesVisible,
+                        modifier = Modifier.zIndex(1f),
+                        enter = if (smoothCats) slideInHorizontally(tween(ZenithDurationMedium)) { -it } + fadeIn(tween(ZenithDurationMedium)) else EnterTransition.None,
+                        exit = if (smoothCats) slideOutHorizontally(tween(ZenithDurationMedium)) { -it } + fadeOut(tween(ZenithDurationMedium)) else ExitTransition.None
+                    ) {
+                        Box(Modifier.width(categoriesWidth + ZenithDimens.paddingL).fillMaxHeight().padding(end = ZenithDimens.paddingL)) {
+                            LazyVerticalGrid(
+                                state = catGridState,
+                                columns = GridCells.Fixed(1),
+                                modifier = Modifier.fillMaxHeight(),
+                                verticalArrangement = Arrangement.spacedBy(ZenithDimens.paddingXS),
+                                horizontalArrangement = Arrangement.spacedBy(ZenithDimens.paddingXS)
+                            ) {
+                                item(key = "all") {
+                                    CategoryRow("Все каналы", subscribedChannels.size, selectedCategory == ALL_CATEGORY, icon = Icons.Default.Apps,
+                                        requester = if (selectedCategory == ALL_CATEGORY) selectedCatRequester else null,
+                                        onPick = { selectedCategoryRaw = ALL_CATEGORY; focusOnCategory = true; if (it) collapseCategories() })
+                                }
+                                item(key = "fav") {
+                                    CategoryRow("Избранное", favorites.count { id -> subscribedChannels.any { it.id == id } }, selectedCategory == FAV_CATEGORY, icon = Icons.Default.Star,
+                                        requester = if (selectedCategory == FAV_CATEGORY) selectedCatRequester else null,
+                                        onPick = { selectedCategoryRaw = FAV_CATEGORY; focusOnCategory = true; if (it) collapseCategories() })
+                                }
+                                item(key = "recent") {
+                                    CategoryRow("Недавние", recents.count { id -> subscribedChannels.any { it.id == id } }, selectedCategory == RECENT_CATEGORY, icon = Icons.Default.History,
+                                        requester = if (selectedCategory == RECENT_CATEGORY) selectedCatRequester else null,
+                                        onPick = { selectedCategoryRaw = RECENT_CATEGORY; focusOnCategory = true; if (it) collapseCategories() })
+                                }
+                                if (specialChannels.isNotEmpty()) item(key = "special") {
+                                    CategoryRow("Особые", specialChannels.size, selectedCategory == SPECIAL_CATEGORY, icon = Icons.Default.Favorite,
+                                        requester = if (selectedCategory == SPECIAL_CATEGORY) selectedCatRequester else null,
+                                        onPick = { selectedCategoryRaw = SPECIAL_CATEGORY; focusOnCategory = true; if (it) collapseCategories() })
+                                }
+                                gridItems(categoryCounts, key = { "c_" + it.first }) { (category, count, hidden) ->
+                                    // Долгое OK — редактор категории; в «Править» его открывает и обычное OK.
+                                    CategoryRow(
+                                        title = category, count = count, selected = selectedCategory == category,
+                                        icon = categoryIcon(category),
+                                        hiddenMark = editMode && hidden,
+                                        grabbed = catGrab == category,
+                                        requester = if (selectedCategory == category) selectedCatRequester else null,
+                                        onClick = if (editMode) { { categoryEditor = category } } else null,
+                                        onLongClick = { categoryEditor = category },
+                                        onPick = { selectedCategoryRaw = category; focusOnCategory = true; if (it) collapseCategories() }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             }
         }
     }

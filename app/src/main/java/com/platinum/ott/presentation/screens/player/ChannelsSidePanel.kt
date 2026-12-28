@@ -54,6 +54,7 @@ fun ChannelsSidePanel(
     val prefs = remember { InterfacePreferences(context.applicationContext) }
     val left = remember { prefs.channelsPanelLeft }
     val alpha = remember { prefs.channelsPanelAlpha }
+    val leftAction = remember { prefs.channelsPanelLeftAction }
     val rightAction = remember { prefs.channelsPanelRightAction }
     // «Править каналы» внутри панели — своё состояние (в окне «Каналы» оно живёт в хабе).
     var editMode by remember { mutableStateOf(false) }
@@ -81,6 +82,7 @@ fun ChannelsSidePanel(
                     panelMode = true,
                     startCategory = startCategory,
                     startSearch = startSearch,
+                    leftAction = leftAction,
                     rightAction = rightAction,
                     onOpenEpg = onOpenEpg
                 )

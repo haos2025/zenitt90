@@ -345,6 +345,9 @@ private fun ProgressBar(currentMs: Long, bufferedMs: Long, durationMs: Long, isA
         label = "tvProgressKnob"
     )
     val primary = MaterialTheme.colorScheme.primary
+    // Вид полосы — настройка приложения (читаем один раз): 0 как раньше, 1–4 — варианты А–Г.
+    val barCtx = androidx.compose.ui.platform.LocalContext.current
+    val barStyle = remember { com.platinum.ott.core.InterfacePreferences(barCtx.applicationContext).progressStyle }
     val fillColor by animateColorAsState(
         targetValue = if (focus) lerp(primary, Color.White, 0.22f) else primary,
         animationSpec = tween(durationMillis = ZenithDurationShort, easing = ZenithEasingStandard),
@@ -355,13 +358,40 @@ private fun ProgressBar(currentMs: Long, bufferedMs: Long, durationMs: Long, isA
         Box(Modifier.fillMaxWidth().height(height).clip(ZenithShapePill).background(ZenithOnSurface.copy(alpha = if (focus) 0.28f else 0.2f))) {
             val buffered = if (durationMs > 0L) (bufferedMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
             if (buffered > progress) Box(Modifier.fillMaxWidth(buffered).fillMaxHeight().background(ZenithOnSurface.copy(alpha = 0.32f)))
-            Box(Modifier.fillMaxWidth(progress).fillMaxHeight().background(fillColor))
-        }
-        if (knobSize > 0.5.dp) {
-            val x = (trackWidth * progress - knobSize / 2).coerceIn(0.dp, (trackWidth - knobSize).coerceAtLeast(0.dp))
             Box(
-                Modifier.offset(x = x).size(knobSize).shadow(6.dp, CircleShape).clip(CircleShape).background(Color.White)
-                    .then(if (isActive) Modifier.border(4.dp, primary, CircleShape) else Modifier)
+                Modifier.fillMaxWidth(progress).fillMaxHeight().background(
+                    // Стили 1–4 (настройка «Вид полосы прогресса»): градиент от акцента к индиго, как на телефоне.
+                    if (barStyle != 0) Brush.horizontalGradient(listOf(fillColor, ZenithSecondary)) else Brush.horizontalGradient(listOf(fillColor, fillColor))
+                )
+            )
+        }
+        if (barStyle != 4 && knobSize > 0.5.dp) {
+            val kw = if (barStyle == 2) knobSize * 0.4f else knobSize
+            val x = (trackWidth * progress - kw / 2).coerceIn(0.dp, (trackWidth - kw).coerceAtLeast(0.dp))
+            when (barStyle) {
+                // Б: бегунок-капсула.
+                2 -> Box(
+                    Modifier.offset(x = x).size(width = kw, height = knobSize).shadow(6.dp, ZenithShapePill).clip(ZenithShapePill).background(Color.White)
+                        .then(if (isActive) Modifier.border(3.dp, primary, ZenithShapePill) else Modifier)
+                )
+                // В: белый бегунок с мягким ореолом.
+                3 -> Box(
+                    Modifier.offset(x = x).size(knobSize).clip(CircleShape).background(primary.copy(alpha = 0.30f)),
+                    contentAlignment = Alignment.Center
+                ) { Box(Modifier.size(knobSize * 0.55f).clip(CircleShape).background(Color.White)) }
+                // «Как сейчас» и А: круглый бегунок (с каймой при перемотке).
+                else -> Box(
+                    Modifier.offset(x = x).size(knobSize).shadow(6.dp, CircleShape).clip(CircleShape).background(Color.White)
+                        .then(if (isActive) Modifier.border(4.dp, primary, CircleShape) else Modifier)
+                )
+            }
+        }
+        // Г: без бегунка, свечение на краю заполненной части.
+        if (barStyle == 4) {
+            val g = height * 3f
+            Box(
+                Modifier.offset(x = trackWidth * progress - g / 2).size(g).clip(CircleShape)
+                    .background(Brush.radialGradient(listOf(primary.copy(alpha = if (focus) 0.75f else 0.45f), Color.Transparent)))
             )
         }
     }

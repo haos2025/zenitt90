@@ -25,19 +25,31 @@ android {
         applicationId = "com.platinum.ott"
         minSdk = 26
         targetSdk = 35
-        versionCode = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toIntOrNull() ?: 1
+        // Единая схема для всех workflow: минуты от 01.01.2026 (UTC), считает сам workflow и передаёт в VERSION_CODE.
+        // Растёт со временем независимо от того, какой workflow собирал, поэтому обновление «вниз» невозможно.
+        versionCode = providers.environmentVariable("VERSION_CODE").orNull?.toIntOrNull()
+            ?: providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toIntOrNull() ?: 1
         versionName = providers.environmentVariable("VERSION_NAME").orNull ?: "3.0.0-dev"
 
         buildConfigField("String", "GIT_COMMIT", "\"${gitCommitHashProvider.get()}\"")
         buildConfigField("String", "TMDB_API_KEY", "\"${providers.environmentVariable("TMDB_API_KEY").getOrElse("")}\"")
 
         ksp { arg("room.schemaLocation", "$projectDir/schemas") }
+    }
 
-        // Только arm64-v8a/armeabi-v7a — x86/x86_64 не нужны (ТВ-приставки и телефоны на ARM;
-        // тестовое устройство — Xiaomi TV Stick 4K). Относится к нативным библиотекам зависимостей
-        // (ONNX Runtime для Silero VAD и т.п.): собственного нативного кода в проекте больше нет.
-        ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+    // Два варианта сборки: «tv» — для ТВ-приставок (Xiaomi TV Stick 4K работает в 32-битном режиме),
+    // «phone» — для смартфонов и планшетов (64-бит). Код и applicationId общие, различается только набор
+    // нативных библиотек зависимостей (ONNX Runtime, QuickJS, FFmpeg-декодеры) — поэтому файлы легче.
+    // x86/x86_64 не нужны: эмулятор не поддерживается.
+    flavorDimensions += "device"
+    productFlavors {
+        create("tv") {
+            dimension = "device"
+            ndk { abiFilters += listOf("armeabi-v7a") }
+        }
+        create("phone") {
+            dimension = "device"
+            ndk { abiFilters += listOf("arm64-v8a") }
         }
     }
 

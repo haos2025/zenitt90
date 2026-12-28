@@ -21,6 +21,10 @@ env:
   NDK_VERSION: "26.1.10909125"   # r26b — по README модуля decoder_ffmpeg
   ANDROID_ABI_LEVEL: "26"        # = minSdk приложения, не выше
 
+# Права токена GITHUB_TOKEN: только чтение (артефакт загружается без write)
+permissions:
+  contents: read
+
 jobs:
   ffmpeg-aar:
     runs-on: ubuntu-latest

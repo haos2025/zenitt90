@@ -94,6 +94,30 @@ class InterfacePreferences(context: Context) {
         get() = prefs.getBoolean("player_back_closes_all", true)
         set(value) = prefs.edit().putBoolean("player_back_closes_all", value).apply()
 
+    /**
+     * Раскладка окна настроек плеера на ТВ: false — «Два плавающих блока» (по умолчанию), true — «Пилюля раскрывается».
+     */
+    var playerMenuPill: Boolean
+        get() = prefs.getBoolean("player_menu_pill", false)
+        set(value) = prefs.edit().putBoolean("player_menu_pill", value).apply()
+
+    /**
+     * Вид полосы прогресса на ТВ: 0 — как раньше (сплошная, круглый бегунок с каймой); 1 — градиент и круглый бегунок;
+     * 2 — градиент и бегунок-капсула; 3 — градиент и бегунок с мягким ореолом; 4 — градиент, без бегунка, свечение на краю.
+     */
+    var progressStyle: Int
+        get() = prefs.getInt("player_progress_style", 0).coerceIn(0, 4)
+        set(value) = prefs.edit().putInt("player_progress_style", value.coerceIn(0, 4)).apply()
+
+    /** Анимации: 0 — выкл, 1 — лёгкие (по умолчанию), 2 — обычные. Запись сразу меняет режим во всём приложении. */
+    var animationMode: Int
+        get() = prefs.getInt("animation_mode", 1).coerceIn(0, 2)
+        set(value) {
+            val v = value.coerceIn(0, 2)
+            prefs.edit().putInt("animation_mode", v).apply()
+            com.platinum.ott.ui.theme.MotionSettings.mode = v
+        }
+
     /** Автовоспроизведение следующей серии по окончании текущей. */
     var autoPlayNextEpisode: Boolean
         get() = prefs.getBoolean("player_auto_play_next", true)
@@ -110,12 +134,38 @@ class InterfacePreferences(context: Context) {
         set(value) = prefs.edit().putFloat("player_channels_panel_alpha", value.coerceIn(0.3f, 1f)).apply()
 
     /**
-     * Что делает «Вправо» на канале в боковой панели «Каналы» (плеер). «Влево» на канале всегда переводит на выбранную
-     * категорию; для «Вправо» по умолчанию [PanelRightAction.NONE] — как было, пока пользователь сам не выберет.
+     * Что делает «Влево» на канале в боковой панели «Каналы» (плеер): по умолчанию — переход к категориям (как было).
+     * Список действий общий с «Вправо» ([PanelKeyAction]).
      */
-    var channelsPanelRightAction: PanelRightAction
-        get() = PanelRightAction.fromKey(prefs.getString("player_channels_panel_right", null))
+    var channelsPanelLeftAction: PanelKeyAction
+        get() = PanelKeyAction.fromKey(prefs.getString("player_channels_panel_left", null), PanelKeyAction.TO_CATEGORIES)
+        set(value) = prefs.edit().putString("player_channels_panel_left", value.key).apply()
+
+    /**
+     * Что делает «Вправо» на канале в боковой панели «Каналы» (плеер): по умолчанию — телегид. Если выбор уже
+     * сохранён (в том числе «Ничего»), он остаётся как есть.
+     */
+    var channelsPanelRightAction: PanelKeyAction
+        get() = PanelKeyAction.fromKey(prefs.getString("player_channels_panel_right", null), PanelKeyAction.EPG)
         set(value) = prefs.edit().putString("player_channels_panel_right", value.key).apply()
+
+    /**
+     * Сворачивание списка категорий в окне «Каналы» (ТВ): 0 — авто (плавно, пока приставка справляется; при заметных
+     * подвисаниях переключается на «мгновенно»), 1 — плавно, 2 — мгновенно. «Анимации: Выкл» всегда даёт мгновенно.
+     */
+    var catsCollapseMode: Int
+        get() = prefs.getInt("channels_cats_collapse_mode", 0).coerceIn(0, 2)
+        set(value) {
+            val v = value.coerceIn(0, 2)
+            prefs.edit().putInt("channels_cats_collapse_mode", v).apply()
+            // Возврат на «Авто» заново начинает измерение нагрузки.
+            if (v == 0) catsCollapseSlow = false
+        }
+
+    /** Авто-режим заметил подвисание при сворачивании категорий — дальше сворачиваем мгновенно. */
+    var catsCollapseSlow: Boolean
+        get() = prefs.getBoolean("channels_cats_collapse_slow", false)
+        set(value) = prefs.edit().putBoolean("channels_cats_collapse_slow", value).apply()
 
     // --- Назначение кнопок пульта (см. core/RemoteKeyBindings.kt) ---
     /** Явно заданные назначения; всё остальное — значения по умолчанию. Битые/устаревшие значения игнорируются. */
@@ -148,15 +198,20 @@ class InterfacePreferences(context: Context) {
     )
 }
 
-/** Действие кнопки «Вправо» на канале в боковой панели «Каналы». */
-enum class PanelRightAction(val key: String, val title: String) {
+/** Действие кнопок «Влево» и «Вправо» на канале в боковой панели «Каналы» (общий список для обеих кнопок). */
+enum class PanelKeyAction(val key: String, val title: String) {
     NONE("none", "Ничего"),
+    TO_CATEGORIES("categories", "К категориям"),
     CHANNEL_MENU("menu", "Меню действий канала"),
     NEXT_CATEGORY("next_category", "Следующая категория"),
+    PREV_CATEGORY("prev_category", "Предыдущая категория"),
     SEARCH("search", "Поиск"),
+    RECENT("recent", "Недавние"),
+    SPECIAL("special", "В «Особые» / убрать"),
+    FAVORITE("favorite", "В избранное / убрать"),
     EPG("epg", "Телегид");
 
     companion object {
-        fun fromKey(key: String?): PanelRightAction = entries.firstOrNull { it.key == key } ?: NONE
+        fun fromKey(key: String?, default: PanelKeyAction): PanelKeyAction = entries.firstOrNull { it.key == key } ?: default
     }
 }

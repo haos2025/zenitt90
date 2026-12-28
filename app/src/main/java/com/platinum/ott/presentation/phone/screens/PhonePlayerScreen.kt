@@ -68,6 +68,7 @@ fun PhonePlayerScreen(
     val isPlaying by viewModel.isPlaying.collectAsStateWithLifecycle()
     // PROMPT_SUBTITLES.md, подзадача 8.
     val autoSubtitleState by viewModel.autoSubtitleState.collectAsStateWithLifecycle()
+    val mediaBadges by viewModel.mediaBadges.collectAsStateWithLifecycle()
     val autoSubtitleCues by viewModel.autoSubtitleCues.collectAsStateWithLifecycle()
     val subtitleStyle by rememberSubtitleStyle()
 
@@ -364,6 +365,7 @@ fun PhonePlayerScreen(
                     onDisableSubtitles = { viewModel.disableSubtitles(); lastInteraction = System.currentTimeMillis() },
                     onLoadExternalSubtitle = { viewModel.loadExternalSubtitle(it); lastInteraction = System.currentTimeMillis() },
                     autoSubtitleState = autoSubtitleState,
+                    badges = mediaBadges,
                     onToggleAutoSubtitles = {
                         if (autoSubtitleState == AutoSubtitleState.Off) viewModel.enableAutoSubtitles()
                         else viewModel.disableAutoSubtitles()

@@ -56,6 +56,8 @@ class ZenithApplication : Application(), ImageLoaderFactory, Configuration.Provi
         // запросит — обычно HomeViewModel, т.к. Home стартовый экран), явный
         // init()-вызов здесь больше не нужен.
         com.platinum.ott.core.AppLog.init(this)
+        // Режим анимаций (выкл / лёгкие / обычные) — до первого кадра.
+        com.platinum.ott.ui.theme.MotionSettings.mode = com.platinum.ott.core.InterfacePreferences(this).animationMode
         // Сторож главного потока: при зависании дольше 3 с пишет в журнал, какой код его держит.
         com.platinum.ott.core.MainThreadWatchdog.start()
         com.platinum.ott.core.PlaybackPrefs.init(this)

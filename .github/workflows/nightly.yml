@@ -1,0 +1,96 @@
+name: Nightly test build
+
+# Тестовый канал самообновления: собирает debug-APK для ТВ и телефона и публикует их в prerelease «nightly»
+# вместе с update.json (версия, SHA-256, размер). Запуск только вручную: Actions → Nightly test build → Run workflow.
+# Подпись — закоммиченный debug.keystore, пакет com.platinum.ott.debug (отдельное приложение от стабильного).
+on:
+  workflow_dispatch:
+
+# Нужно write: обновляется prerelease в GitHub Releases
+permissions:
+  contents: write
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  nightly:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: gradle
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools platforms;android-35 build-tools;35.0.0
+          accept-android-sdk-licenses: true
+          log-accepted-android-sdk-licenses: true
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      # versionCode — минуты от 01.01.2026 UTC: единая схема с build.yml и release.yml, растёт со временем.
+      - name: Compute version
+        run: |
+          CODE=$(( ($(date -u +%s) - 1767225600) / 60 ))
+          echo "VERSION_CODE=$CODE" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=3.0.0-nightly.$CODE" >> "$GITHUB_ENV"
+
+      - name: Build debug APK (tv and phone)
+        env:
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+        run: ./gradlew assembleDebug
+
+      - name: Package files and update.json
+        run: |
+          mkdir out
+          for v in tv phone; do
+            cp "app/build/outputs/apk/$v/debug/app-$v-debug.apk" "out/zenith-$v-debug-$VERSION_CODE.apk"
+          done
+          python3 - <<'PY'
+          import hashlib, json, os, datetime
+          code = int(os.environ["VERSION_CODE"])
+          repo = os.environ["GITHUB_REPOSITORY"]
+          abi = {"tv": "armeabi-v7a", "phone": "arm64-v8a"}
+          files = {}
+          for v in ("tv", "phone"):
+              name = f"zenith-{v}-debug-{code}.apk"
+              data = open(f"out/{name}", "rb").read()
+              files[v] = {
+                  "name": name,
+                  "url": f"https://github.com/{repo}/releases/download/nightly/{name}",
+                  "sha256": hashlib.sha256(data).hexdigest(),
+                  "size": len(data),
+                  "abi": abi[v],
+              }
+          meta = {
+              "channel": "nightly",
+              "package": "com.platinum.ott.debug",
+              "versionCode": code,
+              "versionName": os.environ["VERSION_NAME"],
+              "commit": os.environ["GITHUB_SHA"][:7],
+              "builtAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "files": files,
+          }
+          json.dump(meta, open("out/update.json", "w"), ensure_ascii=False, indent=2)
+          PY
+          cat out/update.json
+
+      - name: Publish prerelease nightly
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete nightly --cleanup-tag --yes || true
+          gh release create nightly out/* --prerelease --target "$GITHUB_SHA" \
+            --title "Nightly $VERSION_NAME" \
+            --notes "Тестовая сборка (канал nightly), коммит ${GITHUB_SHA::7}. Файлы для ТВ и телефона, update.json."

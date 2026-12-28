@@ -143,6 +143,8 @@ fun PhonePlayerController(
     onSelectSpeed: (Float) -> Unit,
     onBackPressed: () -> Unit,
     isLive: Boolean = false,
+    // Значки того, что реально играет (1080p, H.265, 5.1…) — под названием, как в шапке плеера на ТВ.
+    badges: List<String> = emptyList(),
     hasNextEpisode: Boolean = false,
     hasPreviousEpisode: Boolean = false,
     onNextEpisode: () -> Unit = {},
@@ -190,7 +192,18 @@ fun PhonePlayerController(
                     )
                     Spacer(Modifier.width(ZenithDimens.paddingS))
                 }
-                Text(title, color = ZenithOnSurface, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Column(Modifier.weight(1f)) {
+                    Text(title, color = ZenithOnSurface, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    if (badges.isNotEmpty()) Row(Modifier.padding(top = 3.dp), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                        // На узком экране — не больше четырёх самых важных (порядок задаёт MediaInfo.badges).
+                        badges.take(4).forEach { b ->
+                            Text(
+                                b, color = ZenithOnSurface.copy(alpha = 0.9f), style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                                modifier = Modifier.background(Color.White.copy(alpha = 0.14f), androidx.compose.foundation.shape.RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                }
             }
 
             // Центр: крупный play/pause, по бокам — предыдущая/следующая серия или канал.

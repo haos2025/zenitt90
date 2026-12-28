@@ -58,6 +58,37 @@ enum class PlayerKind { MOVIE, SERIES, LIVE, CATCHUP }
 // Общие кирпичики
 // ---------------------------------------------------------------------------
 
+/**
+ * Боковая панель (решение 26.12: «каналы, настройки, эпизоды, программа» — боковая оболочка): справа, 420 dp,
+ * без затемнения экрана, тот же стиль карточки, что у панели настроек и списка каналов.
+ */
+@Composable
+private fun SidePanelFrame(
+    title: String,
+    subtitle: String? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
+        Column(
+            modifier = Modifier
+                .padding(ZenithDimens.paddingL)
+                .width(420.dp)
+                .fillMaxHeight(0.82f)
+                .clip(ZenithShapeLarge)
+                .background(ZenithSurface.copy(alpha = 0.96f))
+                .border(1.dp, ZenithOnSurface.copy(alpha = 0.08f), ZenithShapeLarge)
+                .padding(ZenithDimens.paddingM)
+        ) {
+            Text(title, style = MaterialTheme.typography.titleLarge, color = ZenithOnSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (subtitle != null) {
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = ZenithOnSurface.copy(alpha = 0.55f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Spacer(Modifier.height(ZenithDimens.paddingSM))
+            content()
+        }
+    }
+}
+
 @Composable
 private fun ModalFrame(
     title: String,
@@ -135,7 +166,7 @@ private sealed interface EpItem {
 /** episodes == null — ещё грузится. */
 @Composable
 fun EpisodesModal(seriesTitle: String, episodes: List<Movie>?, currentId: String?, onPick: (Movie) -> Unit) {
-    ModalFrame(title = "Серии", subtitle = seriesTitle, widthFraction = 0.5f) {
+    SidePanelFrame(title = "Серии", subtitle = seriesTitle) {
         when {
             episodes == null -> CenterHint("Загрузка…")
             episodes.isEmpty() -> CenterHint("Список серий недоступен")
@@ -160,7 +191,8 @@ fun EpisodesModal(seriesTitle: String, episodes: List<Movie>?, currentId: String
                 }
                 // Если текущей серии в списке нет — фокус на первую (requester вешаем на первую серию).
                 val focusIdx = if (currentIdx >= 0) currentIdx else rows.indexOfFirst { it is EpItem.Ep }
-                LazyColumn(state = listState, modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     items(rows.size, key = { i ->
                         when (val it = rows[i]) { is EpItem.Header -> "h${it.season}"; is EpItem.Ep -> it.movie.id }
                     }) { i ->
@@ -194,6 +226,8 @@ fun EpisodesModal(seriesTitle: String, episodes: List<Movie>?, currentId: String
                             }
                         }
                     }
+                }
+                BottomFade(ZenithSurface.copy(alpha = 0.96f), modifier = Modifier.align(Alignment.BottomCenter))
                 }
             }
         }
@@ -407,7 +441,7 @@ fun ProgramModal(
     onWatchLive: () -> Unit,
     onWatchCatchup: (startMs: Long, endMs: Long) -> Unit
 ) {
-    ModalFrame(title = "Программа", subtitle = channel?.canonicalName, widthFraction = 0.78f) {
+    SidePanelFrame(title = "Программа", subtitle = channel?.canonicalName) {
         when {
             programs == null -> CenterHint("Загрузка…")
             programs.isEmpty() -> CenterHint("Нет данных программы передач для этого канала")
@@ -433,8 +467,9 @@ fun ProgramModal(
                     delay(80)
                     focus.safeRequestFocus()
                 }
-                Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(ZenithDimens.paddingL)) {
-                    LazyColumn(state = listState, modifier = Modifier.weight(1.25f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(ZenithDimens.paddingS)) {
+                  Box(Modifier.weight(1f).fillMaxWidth()) {
+                    LazyColumn(state = listState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         items(rows.size, key = { i ->
                             when (val it = rows[i]) { is PgItem.Day -> "d${it.key}"; is PgItem.Prog -> it.p.id }
                         }) { i ->
@@ -480,19 +515,21 @@ fun ProgramModal(
                             }
                         }
                     }
-                    // Описание сфокусированной передачи.
-                    Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(ZenithDimens.paddingS)) {
+                    BottomFade(ZenithSurface.copy(alpha = 0.96f), modifier = Modifier.align(Alignment.BottomCenter))
+                  }
+                    // Описание сфокусированной передачи — под списком (панель узкая, второй колонки нет).
+                    Column(Modifier.fillMaxWidth().heightIn(min = 110.dp, max = 150.dp), verticalArrangement = Arrangement.spacedBy(ZenithDimens.paddingXS)) {
                         val p = focused
                         if (p == null) {
                             Text("Выберите передачу", color = ZenithOnSurface.copy(alpha = 0.5f))
                         } else {
-                            Text(p.title, style = MaterialTheme.typography.titleMedium, color = ZenithOnSurface, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                            Text(p.title, style = MaterialTheme.typography.titleMedium, color = ZenithOnSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Text(
                                 "${formatHm(p.startTimeMillis)}–${formatHm(p.endTimeMillis)}" + (p.category?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""),
                                 style = MaterialTheme.typography.bodySmall, color = ZenithOnSurface.copy(alpha = 0.6f)
                             )
                             p.description?.takeIf { it.isNotBlank() }?.let {
-                                Text(it, style = MaterialTheme.typography.bodyMedium, color = ZenithOnSurface.copy(alpha = 0.85f), maxLines = 9, overflow = TextOverflow.Ellipsis)
+                                Text(it, style = MaterialTheme.typography.bodyMedium, color = ZenithOnSurface.copy(alpha = 0.85f), maxLines = 3, overflow = TextOverflow.Ellipsis)
                             }
                             val isLive = nowMs in p.startTimeMillis until p.endTimeMillis
                             val isPast = p.endTimeMillis <= nowMs

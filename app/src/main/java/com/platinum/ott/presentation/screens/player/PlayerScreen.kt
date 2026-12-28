@@ -748,7 +748,9 @@ fun PlayerScreen(
                         playbackSpeed = state.playbackSpeed,
                         onSelectSpeed = { viewModel.setPlaybackSpeed(it); closeMenuAfterPick() },
                         onDismiss = { closeMenuAfterPick() },
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier.fillMaxSize(),
+                        autoSubtitleState = autoSubtitleState,
+                        onCreateSubtitles = { viewModel.enableAutoSubtitles(); closeMenuAfterPick() }
                     )
                 }
                 if (showPhoneInput) {

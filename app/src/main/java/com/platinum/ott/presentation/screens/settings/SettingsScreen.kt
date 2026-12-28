@@ -240,69 +240,6 @@ private fun CategoryPage(
                 CycleSetting("Перезапуск, если картинка встала", if (stallRestart == 0) "Выкл" else "через $stallRestart с") { viewModel.cycleStallRestart() }
             }
             Spacer(Modifier.height(ZenithDimens.paddingM))
-            val overlay by viewModel.playerOverlay.collectAsState()
-            val hideDelay = overlay.hideDelayMs ?: 0
-            SettingsCard {
-                CycleSetting("Автоскрытие управления", formatControlsHideDelay(hideDelay)) {
-                    viewModel.setControlsHideDelayMs(CONTROLS_HIDE_DELAY_OPTIONS_MS.nextAfter(hideDelay))
-                }
-                SettingsDivider()
-                CycleSetting("Не скрывать на паузе", if (overlay.keepControlsWhenPaused) "Да" else "Нет") {
-                    viewModel.setKeepControlsWhenPaused(!overlay.keepControlsWhenPaused)
-                }
-                SettingsDivider()
-                CycleSetting("Следующая серия сама", if (overlay.autoPlayNext) "Вкл" else "Выкл") {
-                    viewModel.setAutoPlayNext(!overlay.autoPlayNext)
-                }
-                SettingsDivider()
-                CycleSetting("Полоска прогресса", if (overlay.showProgressStrip) "Вкл" else "Выкл") {
-                    viewModel.setShowProgressStrip(!overlay.showProgressStrip)
-                }
-                if (overlay.showProgressStrip) {
-                    SettingsDivider()
-                    CycleSetting("Толщина полоски", "${overlay.progressStripDp} dp") {
-                        viewModel.setProgressStripDp(PROGRESS_STRIP_DP_OPTIONS.nextAfter(overlay.progressStripDp))
-                    }
-                }
-                SettingsDivider()
-                CycleSetting("Показывать прогрузку", if (overlay.showBuffered) "Да" else "Нет") {
-                    viewModel.setShowBuffered(!overlay.showBuffered)
-                }
-            }
-            Spacer(Modifier.height(ZenithDimens.paddingM))
-            // Боковая панель «Каналы» поверх видео (открывается из плеера).
-            val panelLeft by viewModel.channelsPanelLeft.collectAsStateWithLifecycle()
-            val panelAlpha by viewModel.channelsPanelAlpha.collectAsStateWithLifecycle()
-            SettingsCard {
-                CycleSetting("Панель каналов в плеере", if (panelLeft) "Слева" else "Справа") {
-                    viewModel.setChannelsPanelLeft(!panelLeft)
-                }
-                SettingsDivider()
-                CycleSetting("Прозрачность панели каналов", "${(panelAlpha * 100).toInt()}%") {
-                    viewModel.cycleChannelsPanelAlpha()
-                }
-                SettingsDivider()
-                // «Влево» на канале в панели всегда ведёт к категориям; «Вправо» — по выбору.
-                val panelRight by viewModel.channelsPanelRight.collectAsStateWithLifecycle()
-                CycleSetting("«Вправо» на канале в панели", panelRight.title) {
-                    viewModel.cycleChannelsPanelRight()
-                }
-            }
-            Spacer(Modifier.height(ZenithDimens.paddingM))
-            // Бывшая группа «Управление пультом».
-            val modes = LiveArrowMode.values().toList()
-            SettingsCard {
-                CycleSetting("Стрелки в эфире", overlay.liveArrowMode.title) {
-                    viewModel.setLiveArrowMode(modes.nextAfter(overlay.liveArrowMode))
-                }
-                SettingsDivider()
-                NavRow("Назначение кнопок", "Каждая кнопка пульта: короткое и долгое нажатие", onClick = onRemoteKeysClick)
-                SettingsDivider()
-                CycleSetting("«Назад» в окнах плеера", if (overlay.backClosesAll) "Закрывает всё сразу" else "По шагам") {
-                    viewModel.setBackClosesAll(!overlay.backClosesAll)
-                }
-            }
-            Spacer(Modifier.height(ZenithDimens.paddingM))
             // Каналы, закрытые по гео: сначала напрямую, при отказе (403/451/таймаут) — через российский публичный прокси.
             val proxy by viewModel.proxyState.collectAsStateWithLifecycle()
             val proxyHttp by viewModel.proxyAllowHttp.collectAsStateWithLifecycle()
@@ -345,6 +282,96 @@ private fun CategoryPage(
                     onClear = { viewModel.clearOwnProxy() },
                     onDismiss = { showOwnProxy = false },
                 )
+            }
+        }
+        SettingsCategory.PLAYER -> {
+            val overlay by viewModel.playerOverlay.collectAsState()
+            val hideDelay = overlay.hideDelayMs ?: 0
+            SettingsCard {
+                CycleSetting("Автоскрытие управления", formatControlsHideDelay(hideDelay)) {
+                    viewModel.setControlsHideDelayMs(CONTROLS_HIDE_DELAY_OPTIONS_MS.nextAfter(hideDelay))
+                }
+                SettingsDivider()
+                CycleSetting("Не скрывать на паузе", if (overlay.keepControlsWhenPaused) "Да" else "Нет") {
+                    viewModel.setKeepControlsWhenPaused(!overlay.keepControlsWhenPaused)
+                }
+                SettingsDivider()
+                CycleSetting("Следующая серия сама", if (overlay.autoPlayNext) "Вкл" else "Выкл") {
+                    viewModel.setAutoPlayNext(!overlay.autoPlayNext)
+                }
+                SettingsDivider()
+                CycleSetting("Полоска прогресса", if (overlay.showProgressStrip) "Вкл" else "Выкл") {
+                    viewModel.setShowProgressStrip(!overlay.showProgressStrip)
+                }
+                if (overlay.showProgressStrip) {
+                    SettingsDivider()
+                    CycleSetting("Толщина полоски", "${overlay.progressStripDp} dp") {
+                        viewModel.setProgressStripDp(PROGRESS_STRIP_DP_OPTIONS.nextAfter(overlay.progressStripDp))
+                    }
+                }
+                SettingsDivider()
+                CycleSetting("Показывать прогрузку", if (overlay.showBuffered) "Да" else "Нет") {
+                    viewModel.setShowBuffered(!overlay.showBuffered)
+                }
+            }
+            Spacer(Modifier.height(ZenithDimens.paddingM))
+            // Боковая панель «Каналы» поверх видео (открывается из плеера).
+            val panelLeft by viewModel.channelsPanelLeft.collectAsStateWithLifecycle()
+            val panelAlpha by viewModel.channelsPanelAlpha.collectAsStateWithLifecycle()
+            val menuPill by viewModel.playerMenuPill.collectAsStateWithLifecycle()
+            SettingsCard {
+                CycleSetting("Окно настроек плеера", if (menuPill) "Пилюля раскрывается" else "Два плавающих блока") {
+                    viewModel.togglePlayerMenuPill()
+                }
+                SettingsDivider()
+                val progressStyle by viewModel.progressStyle.collectAsStateWithLifecycle()
+                CycleSetting("Вид полосы прогресса", viewModel.progressStyleTitles[progressStyle]) {
+                    viewModel.cycleProgressStyle()
+                }
+                SettingsDivider()
+                val animationMode by viewModel.animationMode.collectAsStateWithLifecycle()
+                CycleSetting("Анимации", viewModel.animationModeTitles[animationMode]) {
+                    viewModel.cycleAnimationMode()
+                }
+                SettingsDivider()
+                // Окно «Каналы» на ТВ: как сворачивается список категорий. «Авто» следит за подвисаниями приставки.
+                val catsCollapseMode by viewModel.catsCollapseMode.collectAsStateWithLifecycle()
+                CycleSetting("Сворачивание категорий каналов", viewModel.catsCollapseTitles[catsCollapseMode]) {
+                    viewModel.cycleCatsCollapseMode()
+                }
+                SettingsDivider()
+                CycleSetting("Панель каналов в плеере", if (panelLeft) "Слева" else "Справа") {
+                    viewModel.setChannelsPanelLeft(!panelLeft)
+                }
+                SettingsDivider()
+                CycleSetting("Прозрачность панели каналов", "${(panelAlpha * 100).toInt()}%") {
+                    viewModel.cycleChannelsPanelAlpha()
+                }
+                SettingsDivider()
+                // «Влево» и «Вправо» на канале в панели — по выбору из одного списка действий.
+                val panelLeftAction by viewModel.channelsPanelLeftAction.collectAsStateWithLifecycle()
+                CycleSetting("«Влево» на канале", panelLeftAction.title) {
+                    viewModel.cycleChannelsPanelLeft()
+                }
+                SettingsDivider()
+                val panelRight by viewModel.channelsPanelRight.collectAsStateWithLifecycle()
+                CycleSetting("«Вправо» на канале", panelRight.title) {
+                    viewModel.cycleChannelsPanelRight()
+                }
+            }
+            Spacer(Modifier.height(ZenithDimens.paddingM))
+            // Бывшая группа «Управление пультом».
+            val modes = LiveArrowMode.values().toList()
+            SettingsCard {
+                CycleSetting("Стрелки в эфире", overlay.liveArrowMode.title) {
+                    viewModel.setLiveArrowMode(modes.nextAfter(overlay.liveArrowMode))
+                }
+                SettingsDivider()
+                NavRow("Назначение кнопок", "Каждая кнопка пульта: короткое и долгое нажатие", onClick = onRemoteKeysClick)
+                SettingsDivider()
+                CycleSetting("«Назад» в окнах плеера", if (overlay.backClosesAll) "Закрывает всё сразу" else "По шагам") {
+                    viewModel.setBackClosesAll(!overlay.backClosesAll)
+                }
             }
         }
         SettingsCategory.APPEARANCE -> {

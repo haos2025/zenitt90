@@ -7,6 +7,10 @@ on:
   pull_request:
     branches: [ "main" ]
 
+# Права токена GITHUB_TOKEN: только чтение (сборка ничего не публикует)
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -43,16 +47,27 @@ jobs:
         continue-on-error: true
         run: ./gradlew detekt
 
+      # Номер версии из времени (минуты от 01.01.2026 UTC): единая схема с nightly и release.
+      - name: Compute version
+        run: echo "VERSION_CODE=$(( ($(date -u +%s) - 1767225600) / 60 ))" >> "$GITHUB_ENV"
+
       - name: Build with Gradle
         env:
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
         run: ./gradlew assembleDebug
 
-      - name: Upload APK
+      # Два файла: ТВ (32-бит, armeabi-v7a) и смартфон (64-бит, arm64-v8a). Не ставить ТВ-файл на телефон и наоборот.
+      - name: Upload APK tv debug
         uses: actions/upload-artifact@v6
         with:
-          name: app-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: app-tv-debug
+          path: app/build/outputs/apk/tv/debug/*.apk
+
+      - name: Upload APK phone debug
+        uses: actions/upload-artifact@v6
+        with:
+          name: app-phone-debug
+          path: app/build/outputs/apk/phone/debug/*.apk
 
       - name: Upload detekt report
         if: always()

@@ -228,17 +228,67 @@ class SettingsViewModel @Inject constructor(
         _userAgentMode.value = next
     }
 
+    val progressStyleTitles = listOf(
+        "Как сейчас: сплошная, круглый бегунок",
+        "Градиент, круглый бегунок",
+        "Градиент, бегунок-капсула",
+        "Градиент, бегунок с ореолом",
+        "Градиент, свечение на краю"
+    )
+    private val _progressStyle = MutableStateFlow(interfacePreferences.progressStyle)
+    val progressStyle: StateFlow<Int> = _progressStyle
+    fun cycleProgressStyle() {
+        val next = (_progressStyle.value + 1) % progressStyleTitles.size
+        interfacePreferences.progressStyle = next
+        _progressStyle.value = next
+    }
+
+    val animationModeTitles = listOf("Выключены", "Лёгкие", "Обычные")
+    private val _animationMode = MutableStateFlow(interfacePreferences.animationMode)
+    val animationMode: StateFlow<Int> = _animationMode
+    fun cycleAnimationMode() {
+        val next = (_animationMode.value + 1) % animationModeTitles.size
+        interfacePreferences.animationMode = next
+        _animationMode.value = next
+    }
+
+    private val _playerMenuPill = MutableStateFlow(interfacePreferences.playerMenuPill)
+    val playerMenuPill: StateFlow<Boolean> = _playerMenuPill
+    fun togglePlayerMenuPill() {
+        val v = !_playerMenuPill.value
+        interfacePreferences.playerMenuPill = v
+        _playerMenuPill.value = v
+    }
+
     private val _channelsPanelLeft = MutableStateFlow(interfacePreferences.channelsPanelLeft)
     val channelsPanelLeft: StateFlow<Boolean> = _channelsPanelLeft
     fun setChannelsPanelLeft(left: Boolean) { interfacePreferences.channelsPanelLeft = left; _channelsPanelLeft.value = left }
 
+    private val _channelsPanelLeftAction = MutableStateFlow(interfacePreferences.channelsPanelLeftAction)
+    val channelsPanelLeftAction: StateFlow<com.platinum.ott.core.PanelKeyAction> = _channelsPanelLeftAction
+    fun cycleChannelsPanelLeft() {
+        val all = com.platinum.ott.core.PanelKeyAction.entries
+        val next = all[(all.indexOf(_channelsPanelLeftAction.value) + 1) % all.size]
+        interfacePreferences.channelsPanelLeftAction = next
+        _channelsPanelLeftAction.value = next
+    }
+
     private val _channelsPanelRight = MutableStateFlow(interfacePreferences.channelsPanelRightAction)
-    val channelsPanelRight: StateFlow<com.platinum.ott.core.PanelRightAction> = _channelsPanelRight
+    val channelsPanelRight: StateFlow<com.platinum.ott.core.PanelKeyAction> = _channelsPanelRight
     fun cycleChannelsPanelRight() {
-        val all = com.platinum.ott.core.PanelRightAction.entries
+        val all = com.platinum.ott.core.PanelKeyAction.entries
         val next = all[(all.indexOf(_channelsPanelRight.value) + 1) % all.size]
         interfacePreferences.channelsPanelRightAction = next
         _channelsPanelRight.value = next
+    }
+
+    val catsCollapseTitles = listOf("Авто", "Плавно", "Мгновенно")
+    private val _catsCollapseMode = MutableStateFlow(interfacePreferences.catsCollapseMode)
+    val catsCollapseMode: StateFlow<Int> = _catsCollapseMode
+    fun cycleCatsCollapseMode() {
+        val next = (_catsCollapseMode.value + 1) % catsCollapseTitles.size
+        interfacePreferences.catsCollapseMode = next
+        _catsCollapseMode.value = next
     }
 
     val channelsPanelAlphaSteps = listOf(0.3f, 0.5f, 0.7f, 0.85f, 1f)
