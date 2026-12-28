@@ -44,6 +44,8 @@ class GetPlayableUrlUseCaseTest {
         // По умолчанию — ни один плагин не включён, гонка вырождается в
         // "только backend". Отдельные тесты переопределяют это явно.
         every { pluginManager.getEnabledPlugins() } returns flowOf(emptyList())
+        // execute() возвращает Result<Movie> (inline-класс): у relaxed-мока без заглушки приведение типа падает.
+        coEvery { getMovie.execute(any()) } returns Result.failure(IllegalStateException("movie not stubbed"))
     }
 
     // --- m3u_ / xt_ — собственный плейлист, без второго сетевого запроса ---

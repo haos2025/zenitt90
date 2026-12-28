@@ -29,7 +29,7 @@ class SeriesTrackerUseCaseTest {
     fun `returns null and does not upsert when TMDB has no next episode`() = runTest {
         coEvery { tmdb.getNextEpisode("Сериал") } returns null
 
-        val result = useCase.updateSchedule("s1", "Сериал")
+        val result = useCase.updateSchedule("yt_1", "Сериал")
 
         assertNull(result)
         coVerify(exactly = 0) { dao.upsert(any()) }
@@ -43,13 +43,13 @@ class SeriesTrackerUseCaseTest {
         // "новая серия" и слал бы уведомление постоянно.
         val next = NextEpisode(airDateEpochMs = 1000L, seasonNum = 2, episodeNum = 3, episodeName = "Финал")
         val existing = SeriesScheduleEntity(
-            seriesId = "s1", seriesName = "Сериал",
+            seriesId = "yt_1", seriesName = "Сериал",
             nextEpisodeDate = 1000L, seasonNum = 2, episodeNum = 3, episodeName = "Финал"
         )
         coEvery { tmdb.getNextEpisode("Сериал") } returns next
-        coEvery { dao.getBySeriesId("s1") } returns existing
+        coEvery { dao.getBySeriesId("yt_1") } returns existing
 
-        val result = useCase.updateSchedule("s1", "Сериал")
+        val result = useCase.updateSchedule("yt_1", "Сериал")
 
         assertNull(result)
         coVerify(exactly = 0) { dao.upsert(any()) }
@@ -59,13 +59,13 @@ class SeriesTrackerUseCaseTest {
     fun `upserts and returns the entity when the next episode date actually changed`() = runTest {
         val next = NextEpisode(airDateEpochMs = 2000L, seasonNum = 2, episodeNum = 4, episodeName = "Новая серия")
         val existing = SeriesScheduleEntity(
-            seriesId = "s1", seriesName = "Сериал",
+            seriesId = "yt_1", seriesName = "Сериал",
             nextEpisodeDate = 1000L, seasonNum = 2, episodeNum = 3, episodeName = "Финал"
         )
         coEvery { tmdb.getNextEpisode("Сериал") } returns next
-        coEvery { dao.getBySeriesId("s1") } returns existing
+        coEvery { dao.getBySeriesId("yt_1") } returns existing
 
-        val result = useCase.updateSchedule("s1", "Сериал")
+        val result = useCase.updateSchedule("yt_1", "Сериал")
 
         assertEquals(2000L, result?.nextEpisodeDate)
         assertEquals(4, result?.episodeNum)
@@ -76,11 +76,11 @@ class SeriesTrackerUseCaseTest {
     fun `upserts when there is no existing schedule row yet`() = runTest {
         val next = NextEpisode(airDateEpochMs = 500L, seasonNum = 1, episodeNum = 1, episodeName = "Пилот")
         coEvery { tmdb.getNextEpisode("Новый сериал") } returns next
-        coEvery { dao.getBySeriesId("s2") } returns null
+        coEvery { dao.getBySeriesId("yt_2") } returns null
 
-        val result = useCase.updateSchedule("s2", "Новый сериал")
+        val result = useCase.updateSchedule("yt_2", "Новый сериал")
 
-        assertEquals("s2", result?.seriesId)
+        assertEquals("yt_2", result?.seriesId)
         coVerify(exactly = 1) { dao.upsert(any()) }
     }
 }
