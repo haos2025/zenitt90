@@ -984,7 +984,7 @@ fun ChannelsBrowseScreen(
                     }
                 }
                 if (!panelMode) {
-                    AnimatedVisibility(
+                    androidx.compose.animation.AnimatedVisibility(
                         visible = categoriesVisible,
                         modifier = Modifier.zIndex(1f),
                         enter = if (smoothCats) slideInHorizontally(tween(ZenithDurationMedium)) { -it } + fadeIn(tween(ZenithDurationMedium)) else EnterTransition.None,
