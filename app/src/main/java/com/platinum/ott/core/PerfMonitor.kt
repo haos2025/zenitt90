@@ -27,7 +27,7 @@ object PerfMonitor {
     fun attach(activity: Activity) {
         onFullyDrawn = { activity.reportFullyDrawn() }
         try {
-            jankStats = JankStats.createAndTrack(activity.window, bg, object : JankStats.OnFrameListener {
+            jankStats = JankStats.createAndTrack(activity.window, object : JankStats.OnFrameListener {
                 override fun onFrame(volatileFrameData: androidx.metrics.performance.FrameData) {
                     frames++
                     if (volatileFrameData.isJank) {

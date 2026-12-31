@@ -68,7 +68,6 @@ import com.platinum.ott.presentation.screens.home.FeedBlock
 import com.platinum.ott.presentation.screens.home.HomeContentFilter
 import com.platinum.ott.presentation.screens.home.HomeFilters
 import com.platinum.ott.presentation.screens.home.HomeSources
-import com.platinum.ott.presentation.screens.home.HomeTop
 import com.platinum.ott.presentation.screens.home.HomeUiState
 import com.platinum.ott.presentation.screens.home.HomeViewModel
 import com.platinum.ott.presentation.screens.home.NoteBlock
