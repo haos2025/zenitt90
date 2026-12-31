@@ -1,5 +1,7 @@
 package com.platinum.ott.presentation.screens.channels
 
+import com.platinum.ott.presentation.components.focusRingColor
+
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -1301,7 +1303,7 @@ private fun ChannelTileTv(
         border = ClickableSurfaceDefaults.border(
             border = if (grabbed) Border(BorderStroke(3.dp, accent), shape = tileShape) else Border.None,
             // Заметная рамка фокуса: раньше фокус на плитке показывала только светлая заливка.
-            focusedBorder = if (grabbed) Border(BorderStroke(3.dp, accent), shape = tileShape) else Border(BorderStroke(2.dp, accent), shape = tileShape)
+            focusedBorder = if (grabbed) Border(BorderStroke(3.dp, accent), shape = tileShape) else Border(BorderStroke(2.dp, focusRingColor()), shape = tileShape)
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         modifier = modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocused() }
@@ -1551,7 +1553,7 @@ private fun CategoryRow(
         ),
         border = ClickableSurfaceDefaults.border(
             border = if (grabbed) Border(BorderStroke(3.dp, accent)) else Border.None,
-            focusedBorder = Border(BorderStroke(if (grabbed) 3.dp else 2.dp, accent))
+            focusedBorder = Border(BorderStroke(if (grabbed) 3.dp else 2.dp, if (grabbed) accent else focusRingColor()))
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         modifier = Modifier.fillMaxWidth()
@@ -1598,7 +1600,7 @@ private fun CategoryChip(
         ),
         border = ClickableSurfaceDefaults.border(
             border = if (grabbed) Border(BorderStroke(2.dp, accent)) else Border.None,
-            focusedBorder = Border(BorderStroke(2.dp, accent))
+            focusedBorder = Border(BorderStroke(2.dp, focusRingColor()))
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         modifier = (if (requester != null) Modifier.focusRequester(requester) else Modifier)

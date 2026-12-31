@@ -9,8 +9,10 @@ import androidx.lifecycle.viewModelScope
 import com.platinum.ott.core.SessionGraph
 import com.platinum.ott.core.platform.TmdbImage
 import com.platinum.ott.data.local.entity.WatchHistoryEntity
+import com.platinum.ott.domain.model.CatalogPage
 import com.platinum.ott.domain.model.Movie
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -60,7 +62,8 @@ class HomeViewModel @Inject constructor(
     private val _uiState = MutableStateFlow<HomeUiState>(HomeUiState.Loading)
     val uiState: StateFlow<HomeUiState> = _uiState
 
-    // 30 записей: ряд делится на «Продолжить просмотр» (каталог) и «Продолжить из плейлиста».
+    // До 100 записей без каналов: ряд делится на «Продолжить просмотр» (каталог) и «Продолжить из плейлиста»,
+    // каждый потом обрезается отдельно (см. buildHomeBlocks) — один не вытесняет другой.
     // Решение 2 (PROMPT_HOME_FEED_REDESIGN.md) — «Продолжить просмотр»
     // переиспользует уже готовую группировку серий сериала в одну запись
     // (WatchHistoryUseCase.getRecentDeduped(), вынесена туда из
@@ -70,7 +73,7 @@ class HomeViewModel @Inject constructor(
     // обновляться сама по себе (например, сразу после выхода из плеера),
     // не только при повторной loadCatalog().
     val continueWatching: StateFlow<List<WatchHistoryEntity>> =
-        watchHistoryUseCase.getRecentDeduped(30)
+        watchHistoryUseCase.getRecentDedupedNoChannels(100)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // НОВОЕ (Home-полоса вместо HeroBanner, "Вариант 2" — с блоком "Новая
@@ -113,25 +116,76 @@ class HomeViewModel @Inject constructor(
     // Room на 24ч (см. TmdbRepositoryImpl), это только сессионный кэш
     // поверх него, чтобы не перезапускать корутину на каждую рекомпозицию.
     val resolvedPosters = mutableStateMapOf<String, String>()
-    private val posterAttempted = HashSet<String>()
 
-    // Те же префиксы, что ZENITH_BACKEND_PREFIXES в GetPlayableUrlUseCase
-    // (private там, дублируем константу здесь — вынести в общее место при
-    // следующей структурной правке, не тянуть отдельным диффом ради двух строк).
-    // Плейлист (m3u_/xt_) — собственные каналы/фильмы пользователя, TMDB-
-    // поиск по их названиям (часто это имена IPTV-каналов, не фильмов) дал
-    // бы случайные неверные совпадения и тратил бы запросы впустую.
+    // п.10: для досмотренной серии в «Продолжить» показываем следующую. contentId завершённой серии → запись про
+    // следующую серию (null — серии кончились, карточка из ряда убирается). Нет ключа — не выяснено (оставляем как есть).
+    private val _nextEpisodes = MutableStateFlow<Map<String, WatchHistoryEntity?>>(emptyMap())
+    val nextEpisodes: StateFlow<Map<String, WatchHistoryEntity?>> = _nextEpisodes
+    private val nextChecked = HashSet<String>()
+    private val episodesRepo = sessionGraph.playlistRepository
+
+    fun resolveNextEpisodes(entries: List<WatchHistoryEntity>) {
+        val todo = entries.filter { it.completed && it.seriesId != null && nextChecked.add(it.contentId) }
+        if (todo.isEmpty()) return
+        viewModelScope.launch {
+            val found = HashMap<String, WatchHistoryEntity?>()
+            for (e in todo) {
+                val episodes = try { episodesRepo.getEpisodesForSeries(e.seriesId!!) } catch (_: Exception) { emptyList() }
+                val idx = episodes.indexOfFirst { it.id == e.contentId }
+                if (idx < 0) continue // серия не из плейлиста (или каталога нет) — не знаем, оставляем как есть
+                val next = episodes.getOrNull(idx + 1)
+                found[e.contentId] = next?.let {
+                    WatchHistoryEntity(
+                        contentId = it.id, title = it.title, poster = it.poster.ifBlank { e.poster },
+                        positionMs = 0, durationMs = 0, watchedAt = e.watchedAt, completed = false, seriesId = e.seriesId
+                    )
+                }
+            }
+            if (found.isNotEmpty()) _nextEpisodes.update { it + found }
+        }
+    }
+    // id → момент последней попытки: неудачу (сеть, TMDB не нашёл) повторяем не раньше чем через POSTER_RETRY_MS,
+    // а не «до перезапуска приложения».
+    private val posterAttempted = HashMap<String, Long>()
+    private val posterDisk = sessionGraph.feedPreferences.posterUrls
+
+    /**
+     * Подкладывает в [resolvedPosters] адреса, найденные раньше и сохранённые на диске, ДО публикации списка:
+     * первый кадр сразу рисует итоговый постер, а не картинку источника, которая через секунду сменится.
+     */
+    private fun seedPosters(movies: List<Movie>) {
+        for (m in movies) {
+            if (resolvedPosters.containsKey(m.id)) continue
+            if (!com.platinum.ott.domain.ContentIdKind.isZenithBackendContent(m.id)) continue
+            posterDisk.get(m.id)?.let { resolvedPosters[m.id] = it }
+        }
+    }
+
+    override fun onCleared() {
+        posterDisk.flush()
+        super.onCleared()
+    }
+
+    // TMDB-постеры ищем только для контента zenith-backend (ContentIdKind.isZenithBackendContent): плейлист
+    // (m3u_/xt_) — собственные каналы/фильмы пользователя, поиск по их названиям дал бы случайные совпадения.
 
     fun resolvePosterIfNeeded(movie: Movie, targetWidthPx: Int) {
         // ФИКС (аудит): вынесено в ContentIdKind.kt — тот же чек теперь
         // используется и в DetailViewModel/SeriesTrackerUseCase, чтобы не
         // держать одну и ту же логику в четырёх местах по отдельности.
         if (!com.platinum.ott.domain.ContentIdKind.isZenithBackendContent(movie.id)) return
-        if (!posterAttempted.add(movie.id)) return // уже запрашивали (успех/неудача) — не повторяем на каждую рекомпозицию
+        if (resolvedPosters.containsKey(movie.id)) return
+        val now = System.currentTimeMillis()
+        val last = posterAttempted[movie.id]
+        if (last != null && now - last < POSTER_RETRY_MS) return // недавно пробовали — не повторяем на каждую рекомпозицию
+        posterAttempted[movie.id] = now
         viewModelScope.launch {
             val meta = try { tmdbRepository.getMetadata(movie.id, movie.title, movie.year).getOrNull() } catch (_: Exception) { null }
             val url = meta?.posterPath?.let { TmdbImage.posterUrl(it, targetWidthPx) }
-            if (url != null) resolvedPosters[movie.id] = url
+            if (url != null) {
+                resolvedPosters[movie.id] = url
+                posterDisk.put(movie.id, url)
+            }
         }
     }
 
@@ -141,15 +195,32 @@ class HomeViewModel @Inject constructor(
     private var cachedPlaylistMovies: List<Movie> = emptyList()
 
     companion object {
+        private const val POSTER_RETRY_MS = 5 * 60 * 1000L
         @Volatile private var lastSuccess: HomeUiState.Success? = null
+        // Подпись набора источников, при котором снят lastSuccess: сменились источники или настройки каталога —
+        // сохранённый экран уже не про них и повторно не показывается.
+        @Volatile private var lastSuccessSig: String? = null
     }
 
-    init { loadCatalog() }
+    // Текущая загрузка и «поколение»: новый loadCatalog() отменяет прежний и подгрузку страницы, а запоздавший
+    // ответ loadMore() от прошлого поколения игнорируется — он не может дописать страницу в уже заменённый список.
+    private var loadJob: Job? = null
+    private var moreJob: Job? = null
+    @Volatile private var generation = 0
+
+    init {
+        loadCatalog()
+        // Время холодного старта до первой ленты — в журнал («Скорость»), заодно reportFullyDrawn() для системы.
+        viewModelScope.launch {
+            _uiState.first { it is HomeUiState.Success }
+            com.platinum.ott.core.PerfMonitor.homeReady()
+        }
+    }
 
     // Веб-архив включили/выключили, сменили тип, адрес или ряды — каталог перезагружается сразу, без перезапуска.
     init {
         viewModelScope.launch {
-            webStore.state.map { c -> listOf(c.enabled, c.type, c.url, c.feedUrl, c.perRow, c.rows) }.distinctUntilChanged().drop(1).collect {
+            webStore.state.map { c -> listOf(c.enabled, c.showOnHome, c.type, c.url, c.feedUrl, c.perRow, c.rows) }.distinctUntilChanged().drop(1).collect {
                 lastSuccess = null
                 loadCatalog()
             }
@@ -188,11 +259,21 @@ class HomeViewModel @Inject constructor(
     }
 
     fun loadCatalog(page: Int = 1) {
-        viewModelScope.launch {
+        loadJob?.cancel()
+        moreJob?.cancel()
+        generation++
+        loadJob = viewModelScope.launch {
             // Повторный заход на главную: сразу показываем последний удачный каталог (в памяти процесса),
             // а обновление идёт в фоне — без вечной «загрузки», если backend спит или отвечает медленно.
-            val previous = lastSuccess
-            sourceLabels = try { playlistSourceRepository.getAll().filter { it.enabled }.associate { it.id to it.label } } catch (_: Exception) { sourceLabels }
+            val srcs = try { playlistSourceRepository.getAll().filter { it.enabled } } catch (_: Exception) { null }
+            if (srcs != null) sourceLabels = srcs.associate { it.id to it.label }
+            val cfgNow = webStore.state.value
+            val sig = listOf(
+                cfgNow.enabled, cfgNow.showOnHome, cfgNow.type, cfgNow.url, cfgNow.feedUrl, cfgNow.perRow, cfgNow.rows,
+                srcs?.map { it.id }?.sorted()
+            ).toString()
+            val previous = lastSuccess?.takeIf { lastSuccessSig == sig }
+            if (previous != null) seedPosters(previous.movies)
             _uiState.value = if (page == 1 && previous != null) previous else HomeUiState.Loading
 
             // Раньше M3U/Xtream-логин был "калиткой" без последствий — сохранял
@@ -216,12 +297,28 @@ class HomeViewModel @Inject constructor(
             // одной карточкой, не N плоскими эпизодами (см.
             // PlaylistRepository.getCatalogGroupedBySeries()).
             val playlistDeferred = async { try { getPlaylistCatalog.executeGroupedBySeries() } catch (_: Exception) { emptyList() } }
+            // Основной каталог выключен (или скрыт с главной) — к серверу не ходим вовсе: ни лишнего трафика
+            // (Render на бесплатном тарифе «просыпается» до минуты), ни ложной ошибки про каталог, который отключён.
+            val webCfg = webStore.state.value
+            val catalogEnabled = webCfg.enabled && webCfg.showOnHome
             val catalogDeferred = async {
-                kotlinx.coroutines.withTimeoutOrNull(45_000L) { getCatalog.execute(page) }
+                if (!catalogEnabled) Result.success(CatalogPage(emptyList(), 1, 1, 0))
+                else kotlinx.coroutines.withTimeoutOrNull(45_000L) { getCatalog.execute(page) }
                     ?: Result.failure(Exception("Сервер долго не отвечает"))
             }
 
             cachedPlaylistMovies = playlistDeferred.await()
+
+            // Повторный заход: показан сохранённый каталог, но плейлист уже свежий (добавили/убрали источник,
+            // обновили список) — подменяем его часть сразу, не дожидаясь ответа сервера (он может отвечать до 45 с).
+            if (page == 1 && previous != null) {
+                val staleBackend = previous.movies.filter { !it.isPlaylistSourced }
+                _uiState.value = previous.copy(
+                    movies = (cachedPlaylistMovies + staleBackend).distinctBy { m -> m.id },
+                    isBackendLoading = catalogEnabled,
+                    isOffline = false
+                )
+            }
 
             // PROMPT_HOME_LOADING_FIX.md, п.1 — раньше здесь ничего не
             // обновлялось до ответа backend'а, хотя async{} выше уже сделал
@@ -242,29 +339,38 @@ class HomeViewModel @Inject constructor(
             }
 
             catalogDeferred.await().onSuccess {
-                webStore.noteGenres(it.movies.map { m -> m.genre.ifBlank { "Каталог" } })
+                if (catalogEnabled) webStore.noteGenres(it.movies.map { m -> m.genre.ifBlank { "Каталог" } })
                 // distinctBy: backend (Archive.org) может вернуть один и тот же id дважды — дубль в LazyRow роняет приложение.
                 val allMovies = (cachedPlaylistMovies + it.movies).distinctBy { m -> m.id }
+                seedPosters(allMovies)
                 val ok = HomeUiState.Success(
                     movies = allMovies,
                     page = it.currentPage,
                     totalPages = it.totalPages
                 )
-                if (page == 1) lastSuccess = ok
+                if (page == 1) { lastSuccess = ok; lastSuccessSig = sig }
                 _uiState.value = ok
                 computeGenrePriority(allMovies)
             }.onFailure { error ->
                 // Backend недоступен, но свой плейлист может быть жив —
                 // не превращать это в полный отказ экрана, если есть хоть что-то
-                val keep = lastSuccess
-                if (page == 1 && keep != null && cachedPlaylistMovies.isEmpty()) {
-                    _uiState.value = keep
+                val keep = previous
+                if (page == 1 && keep != null) {
+                    // Сервер не ответил, но есть прошлый каталог: оставляем его, плейлистную часть берём свежую,
+                    // и честно говорим на экране, что данные сохранённые (isOffline → заметка «Повторить»).
+                    val merged = keep.copy(
+                        movies = (cachedPlaylistMovies + keep.movies.filter { !it.isPlaylistSourced }).distinctBy { m -> m.id },
+                        isBackendLoading = false, isLoadingMore = false, isOffline = true
+                    )
+                    lastSuccess = merged
+                    lastSuccessSig = sig
+                    _uiState.value = merged
                 } else if (cachedPlaylistMovies.isNotEmpty()) {
                     // Уже показан выше (промежуточное состояние) — просто
                     // снимаем isBackendLoading, не превращаем в общий Error.
-                    _uiState.value = HomeUiState.Success(cachedPlaylistMovies, 1, 1)
+                    _uiState.value = HomeUiState.Success(cachedPlaylistMovies, 1, 1, isOffline = true)
                 } else {
-                    _uiState.value = HomeUiState.Error(error.message ?: "Ошибка загрузки")
+                    _uiState.value = HomeUiState.Error(com.platinum.ott.data.catalog.CatalogErrors.describe(error))
                 }
             }
         }
@@ -315,10 +421,13 @@ class HomeViewModel @Inject constructor(
         // и выйдет по guard'у выше ещё до того, как попадёт в корутину.
         _uiState.value = current.copy(isLoadingMore = true)
 
-        viewModelScope.launch {
+        val gen = generation
+        moreJob = viewModelScope.launch {
             getCatalog.execute(current.page + 1)
                 .onSuccess { result ->
+                    if (gen != generation) return@onSuccess // за это время каталог перезагрузили — страница устарела
                     val existing = _uiState.value as? HomeUiState.Success ?: return@onSuccess
+                    seedPosters(result.movies)
                     _uiState.value = existing.copy(
                         movies = (existing.movies + result.movies).distinctBy { m -> m.id },
                         page = result.currentPage,
@@ -326,6 +435,7 @@ class HomeViewModel @Inject constructor(
                     )
                 }
                 .onFailure {
+                    if (gen != generation) return@onFailure
                     // Тихо не удалось догрузить следующую страницу — не
                     // рушим уже показанный и рабочий список ошибкой на весь экран.
                     val existing = _uiState.value as? HomeUiState.Success ?: return@onFailure

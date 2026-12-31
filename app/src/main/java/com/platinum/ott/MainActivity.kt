@@ -53,6 +53,11 @@ class MainActivity : ComponentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    override fun onStop() {
+        super.onStop()
+        com.platinum.ott.core.PerfMonitor.flush()
+    }
+
     // Новый intent, пришедший в уже запущенное приложение (см. onNewIntent и LaunchedEffect в setContent).
     private var newIntentState by mutableStateOf<Intent?>(null)
 
@@ -110,6 +115,7 @@ class MainActivity : ComponentActivity() {
             ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
 
+        com.platinum.ott.core.PerfMonitor.attach(this)
         val startDestination = routeFor(intent) ?: "home"
         setContent {
             val navController = androidx.navigation.compose.rememberNavController()

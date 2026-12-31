@@ -38,25 +38,28 @@ fun PhoneCatalogRow(
     autoShape: Boolean = false,
     // Форма из настроек источника (true — широкие, false — постеры); null — не задана.
     forceWide: Boolean? = null,
-    rowKey: String = title
+    rowKey: String = title,
+    onMore: (() -> Unit)? = null
 ) {
     val density = LocalDensity.current
     val wideStyle = LocalAppearance.current.styleOf(CardSection.MOVIES) == CardStyle.WIDE
-    val coversWide: Boolean? = if (autoShape) rememberCoversWide(rowKey, movies.map { resolvedPosters[it.id] ?: it.poster }) else null
+    val coversWide: Boolean? = if (autoShape) rememberCoversWide(rowKey, remember(movies) { movies.map { it.poster } }) else null
     val rowWide = forceWide ?: coversWide ?: wideStyle
     val posterWidthPx = remember(density) { with(density) { 118.dp.roundToPx() } }
+    val distinctMovies = remember(movies) { movies.distinctBy { it.id } }
 
     Column(modifier = modifier) {
         RowHeader(
             title = title, startPad = 16.dp,
             icon = if (isPlaylistRow) Icons.Default.PlaylistPlay else null,
-            tint = if (isPlaylistRow) ZenithSecondary else ZenithOnSurface
+            tint = if (isPlaylistRow) ZenithSecondary else ZenithOnSurface,
+            onMore = onMore
         )
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(movies.distinctBy { it.id }, key = { it.id }) { movie ->
+            items(distinctMovies, key = { it.id }) { movie ->
                 LaunchedEffect(movie.id) { onResolvePoster(movie, posterWidthPx) }
                 PhoneCard(
                     title = movie.title,

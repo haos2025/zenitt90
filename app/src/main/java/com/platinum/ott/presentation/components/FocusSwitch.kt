@@ -29,7 +29,7 @@ fun FocusSwitch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifie
             .onFocusChanged { focused = it.hasFocus }
             .clip(shape)
             .background(if (focused) Color.White.copy(alpha = 0.22f) else Color.Transparent)
-            .border(if (focused) 3.dp else 0.dp, if (focused) Color.White else Color.Transparent, shape)
+            .border(if (focused) 3.dp else 0.dp, if (focused) focusRingColor() else Color.Transparent, shape)
             .padding(6.dp)
     ) {
         Switch(checked = checked, onCheckedChange = onCheckedChange)

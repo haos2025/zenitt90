@@ -28,9 +28,18 @@ class WatchHistoryUseCase(private val dao: WatchHistoryDao) {
     // а старые фильмы физически не попадали в выборку. Теперь берём сырых
     // записей с запасом (в RAW_POOL_MULTIPLIER раз больше) ДО дедупликации,
     // и уже потом обрезаем до реального limit.
-    fun getRecentDeduped(limit: Int = 50): Flow<List<WatchHistoryEntity>> = getRecent(limit * RAW_POOL_MULTIPLIER).map { entries ->
+    fun getRecentDeduped(limit: Int = 50): Flow<List<WatchHistoryEntity>> = getRecent(limit * RAW_POOL_MULTIPLIER).map { dedupBySeries(it, limit) }
+
+    /**
+     * То же, но каналы отсеиваются уже в SQL — до лимита. Раньше главная брала 30 записей вместе с каналами и
+     * только потом вычёркивала их: у кого в истории много переключений каналов, ряд «Продолжить» оставался почти пустым.
+     */
+    fun getRecentDedupedNoChannels(limit: Int = 50): Flow<List<WatchHistoryEntity>> =
+        dao.getRecentNoChannels(limit * RAW_POOL_MULTIPLIER).map { dedupBySeries(it, limit) }
+
+    private fun dedupBySeries(entries: List<WatchHistoryEntity>, limit: Int): List<WatchHistoryEntity> {
         val seenSeries = HashSet<String>()
-        entries.filter { entry ->
+        return entries.filter { entry ->
             val seriesId = entry.seriesId
             seriesId == null || seenSeries.add(seriesId)
         }.take(limit)

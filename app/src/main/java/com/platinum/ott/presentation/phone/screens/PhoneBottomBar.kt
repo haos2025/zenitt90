@@ -2,6 +2,8 @@ package com.platinum.ott.presentation.phone.screens
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -73,7 +75,14 @@ fun PhoneBottomBar(navController: NavHostController) {
         selectedTextColor = MaterialTheme.colorScheme.primary,
         indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
     )
-    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+    val lineColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+    NavigationBar(
+        containerColor = MaterialTheme.colorScheme.surface,
+        // Тонкая линия над панелью: отделяет её от прокручиваемого содержимого.
+        modifier = androidx.compose.ui.Modifier.drawBehind {
+            drawLine(lineColor, androidx.compose.ui.geometry.Offset(0f, 0f), androidx.compose.ui.geometry.Offset(size.width, 0f), 1.dp.toPx())
+        }
+    ) {
         NavigationBarItem(
             selected = currentRoute == "home",
             onClick = { navController.navigateToTab("home") },

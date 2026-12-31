@@ -1,5 +1,7 @@
 package com.platinum.ott.presentation.screens.history
 
+import com.platinum.ott.presentation.components.focusRingColor
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
@@ -218,7 +220,7 @@ private fun HistoryFilterChip(label: String, selected: Boolean, onClick: () -> U
         ),
         border = ClickableSurfaceDefaults.border(
             border = if (selected) Border(BorderStroke(1.5.dp, accent.copy(alpha = 0.7f))) else Border.None,
-            focusedBorder = Border(BorderStroke(3.dp, accent))
+            focusedBorder = Border(BorderStroke(3.dp, focusRingColor()))
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)
     ) {

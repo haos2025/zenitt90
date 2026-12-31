@@ -322,7 +322,7 @@ private fun SidebarEntry(
             pressedContainerColor = accent.copy(alpha = 0.42f),
             pressedContentColor = ZenithOnSurface,
         ),
-        border = ClickableSurfaceDefaults.border(focusedBorder = Border(BorderStroke(2.dp, accent))),
+        border = ClickableSurfaceDefaults.border(focusedBorder = Border(BorderStroke(2.dp, focusRingColor()))),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         modifier = Modifier.focusRequester(requester).padding(vertical = 1.dp).fillMaxWidth().height(46.dp)
     ) {

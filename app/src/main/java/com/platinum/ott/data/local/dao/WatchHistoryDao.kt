@@ -10,6 +10,9 @@ interface WatchHistoryDao {
     suspend fun upsert(entry: WatchHistoryEntity)
     @Query("SELECT * FROM watch_history ORDER BY watchedAt DESC LIMIT :limit")
     fun getRecent(limit: Int = 50): Flow<List<WatchHistoryEntity>>
+    // Без каналов (contentId «ch_…»): запись о переключении канала не должна занимать место в «Продолжить».
+    @Query("SELECT * FROM watch_history WHERE contentId NOT LIKE 'ch\\_%' ESCAPE '\\' ORDER BY watchedAt DESC LIMIT :limit")
+    fun getRecentNoChannels(limit: Int = 50): Flow<List<WatchHistoryEntity>>
     @Query("SELECT * FROM watch_history WHERE contentId = :contentId LIMIT 1")
     suspend fun getByContentId(contentId: String): WatchHistoryEntity?
     // Список эпизодов сериала (15-20+ штук) — один SQL-запрос вместо

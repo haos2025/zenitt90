@@ -29,6 +29,10 @@ import javax.inject.Inject
 
 /** Размер порции: сколько рядов запрашиваем за раз (как partNext в SURS). */
 private const val PORTION = 9
+private const val FAIL_COOLDOWN_MS = 60_000L
+
+/** Сколько рядов ленты грузится одновременно: без ограничения порция из 9 рядов (×до 6 порций) давала всплеск запросов TMDB и ошибки 429. */
+private const val ROW_LOAD_PARALLEL = 3
 
 @HiltViewModel
 class FeedViewModel @Inject constructor(private val graph: SessionGraph) : ViewModel() {
@@ -76,13 +80,22 @@ class FeedViewModel @Inject constructor(private val graph: SessionGraph) : ViewM
         reload()
     }
 
-    /** Заново собирает очередь рядов (смена режима, настроек, «обновить»). */
-    fun reload() {
+    /**
+     * «Обновить»: пересобирает ленту, но прежние ряды остаются на экране, пока не придёт первая свежая порция —
+     * тогда список заменяется разом. Не загрузилось ничего (нет сети) — остаётся то, что было.
+     */
+    fun refresh() = reload(keepOld = true)
+
+    /** Заново собирает очередь рядов (смена режима, настроек) — тут старое показывать нельзя, оно уже не подходит. */
+    fun reload() = reload(keepOld = false)
+
+    private fun reload(keepOld: Boolean) {
         job?.cancel()
         queue.clear()
         seenTitles.clear()
-        _entries.value = emptyList()
-        _loading.value = true
+        replacePending = keepOld && _entries.value.isNotEmpty()
+        if (!replacePending) _entries.value = emptyList()
+        _loading.value = !replacePending
         _loadingMore.value = false
         job = viewModelScope.launch {
             try {
@@ -91,15 +104,20 @@ class FeedViewModel @Inject constructor(private val graph: SessionGraph) : ViewM
                 if (_mode.value == FeedMode.MAIN) insertHomeRows()
             } catch (e: CancellationException) { throw e } catch (_: Exception) { }
             loadPortions(minRows = 4)
+            replacePending = false // ничего не загрузилось — оставляем прежнее
             _loading.value = false
         }
     }
+
+    /** true — на экране прежние ряды, первая свежая порция заменит их целиком. */
+    private var replacePending = false
 
     /** Заголовки последних просмотренных и избранных — основа ряда «Для вас». */
     private suspend fun seedTitles(): List<String> {
         val hist = try { graph.watchHistoryUseCase.getRecentDeduped(8).first() } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
         val fav = try { graph.favoritesUseCase.getAllFavorites().first() } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
-        return (hist.map { it.title } + fav.map { it.title })
+        // Запись истории сериала называется «Сериал — Серия»: для рекомендаций нужно название самого сериала.
+        return (hist.map { if (it.seriesId != null) it.title.substringBefore(" — ") else it.title } + fav.map { it.title })
             .map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.take(6)
     }
 
@@ -140,7 +158,8 @@ class FeedViewModel @Inject constructor(private val graph: SessionGraph) : ViewM
             val portion = ArrayList<FeedSpec>()
             while (portion.size < PORTION && queue.isNotEmpty()) portion.add(queue.removeFirst())
             val loaded: List<FeedEntry?> = try {
-                coroutineScope { portion.map { spec -> async { try { spec.load() } catch (e: CancellationException) { throw e } catch (_: Exception) { null } } }.awaitAll() }
+                val limiter = Semaphore(ROW_LOAD_PARALLEL)
+                coroutineScope { portion.map { spec -> async { limiter.withPermit { try { spec.load() } catch (e: CancellationException) { throw e } catch (_: Exception) { null } } } }.awaitAll() }
             } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
             val fresh = ArrayList<FeedEntry>()
             for (e in loaded) {
@@ -152,7 +171,10 @@ class FeedViewModel @Inject constructor(private val graph: SessionGraph) : ViewM
                 }
                 fresh.add(e)
             }
-            if (fresh.isNotEmpty()) _entries.value = _entries.value + fresh
+            if (fresh.isNotEmpty()) {
+                _entries.value = if (replacePending) fresh else _entries.value + fresh
+                replacePending = false
+            }
         }
     }
 
@@ -163,14 +185,24 @@ class FeedViewModel @Inject constructor(private val graph: SessionGraph) : ViewM
     val catalog = mutableStateMapOf<String, String>()
     private val checking = HashSet<String>()
     private val checkLimiter = Semaphore(3)
+    /** Неудачные проверки (сеть, пустой ответ): не пытаемся снова минуту — иначе прокрутка туда-обратно сыплет запросами. */
+    private val failedAt = HashMap<String, Long>()
+    private val lookupCache get() = prefs.lookups
+
+    override fun onCleared() { lookupCache.flush(); super.onCleared() }
 
     /** Лениво проверяет одну карточку (зовётся, когда она попала в видимую область ряда); повторно не спрашивает. */
     fun checkCatalog(item: FeedItem) {
-        if (catalog.containsKey(item.key) || !checking.add(item.key)) return
+        if (catalog.containsKey(item.key)) return
+        lookupCache.get(item.key)?.let { catalog[item.key] = it; return }
+        val failed = failedAt[item.key]
+        if (failed != null && System.currentTimeMillis() - failed < FAIL_COOLDOWN_MS) return
+        if (!checking.add(item.key)) return
         viewModelScope.launch {
             try {
                 val r = checkLimiter.withPermit { lookup(item) }
-                if (r != null) catalog[item.key] = r
+                if (r != null) { catalog[item.key] = r; lookupCache.put(item.key, r) }
+                else failedAt[item.key] = System.currentTimeMillis()
             } finally { checking.remove(item.key) }
         }
     }
@@ -188,8 +220,9 @@ class FeedViewModel @Inject constructor(private val graph: SessionGraph) : ViewM
     /** Нажатие на карточку: id из каталога (по названию и году) или null — тогда открывается карточка TMDB без «Смотреть». */
     suspend fun resolve(item: FeedItem): String? {
         catalog[item.key]?.let { return it.ifEmpty { null } }
+        lookupCache.get(item.key)?.let { catalog[item.key] = it; return it.ifEmpty { null } }
         val r = lookup(item)
-        if (r != null) catalog[item.key] = r
+        if (r != null) { catalog[item.key] = r; lookupCache.put(item.key, r) }
         return r?.ifEmpty { null }
     }
 

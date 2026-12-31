@@ -167,6 +167,9 @@ class ZenithApplication : Application(), ImageLoaderFactory, Configuration.Provi
         .components { add(SvgDecoder.Factory()) }
         .respectCacheHeaders(false)
         .crossfade(true)
+        // Слабые приставки (мало ОЗУ): постеры в RGB_565 — вдвое меньше памяти на картинку, на тёмном фоне разницы не видно.
+        .allowRgb565((getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager)
+            ?.let { it.isLowRamDevice || it.memoryClass <= 192 } ?: false)
         .memoryCache {
             MemoryCache.Builder(this)
                 .maxSizePercent(0.15) // до 15% доступной памяти приложения под декодированные постеры (на стике с 2 ГБ 25% — много)

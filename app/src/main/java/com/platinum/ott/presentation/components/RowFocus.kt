@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -52,6 +54,8 @@ import kotlinx.coroutines.delay
 @Stable
 class RowFocusState(val listState: LazyListState, initialIndex: Int = 0) {
     var lastIndex by mutableIntStateOf(initialIndex)
+    /** Вызывается, когда в ряду получила фокус какая-либо карточка (экран по нему запоминает, в каком ряду стоял фокус). */
+    var onFocus: (() -> Unit)? = null
     private val requesters = HashMap<Int, FocusRequester>()
 
     fun requesterFor(index: Int): FocusRequester = requesters.getOrPut(index) { FocusRequester() }
@@ -79,6 +83,37 @@ fun rememberRowFocusState(): RowFocusState = rememberSaveable(
         restore = { RowFocusState(LazyListState(it[1], it[2]), it[0]) }
     )
 ) { RowFocusState(LazyListState()) }
+
+/**
+ * Память фокуса экрана со многими рядами (главная): в каком ряду стоял фокус в последний раз и состояния рядов.
+ * После возврата с карточки фильма экран по ней возвращает фокус на ту же карточку того же ряда.
+ */
+@Stable
+class FocusMemory {
+    var lastKey: String? by androidx.compose.runtime.mutableStateOf(null)
+    internal val states = HashMap<String, RowFocusState>()
+    fun stateOf(key: String): RowFocusState? = states[key]
+}
+
+val LocalFocusMemory = staticCompositionLocalOf<FocusMemory?> { null }
+
+/** Как [rememberRowFocusState], но ряд с ключом [key] учитывается в [FocusMemory] экрана (если она есть). */
+@Composable
+fun rememberTrackedRowFocus(key: String?): RowFocusState {
+    val focus = rememberRowFocusState()
+    val memory = LocalFocusMemory.current
+    if (memory != null && key != null) {
+        DisposableEffect(memory, key, focus) {
+            memory.states[key] = focus
+            focus.onFocus = { memory.lastKey = key }
+            onDispose {
+                if (memory.states[key] === focus) memory.states.remove(key)
+                focus.onFocus = null
+            }
+        }
+    }
+    return focus
+}
 
 /** Поле вокруг карточек в ряду: подсвеченная карточка увеличивается и не должна обрезаться краем ряда. */
 val RowContentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
@@ -108,13 +143,14 @@ fun FocusRowCard(
         Box(
             modifier = Modifier.width(width).height(imageHeight)
                 .graphicsLayer { scaleX = scale; scaleY = scale }
+                .focusHalo(focused, ZenithShapeSmall)
                 .clip(ZenithShapeSmall)
                 .background(MaterialTheme.colorScheme.surface)
-                .border(if (focused) 3.dp else 0.dp, MaterialTheme.colorScheme.primary, ZenithShapeSmall)
+                .border(if (focused) 3.dp else 0.dp, focusRingColor(), ZenithShapeSmall)
                 .focusRequester(state.requesterFor(index))
                 .onFocusChanged {
                     focused = it.isFocused
-                    if (it.isFocused) state.lastIndex = index
+                    if (it.isFocused) { state.lastIndex = index; state.onFocus?.invoke() }
                 }
                 .clickable(onClick = onClick),
             content = image

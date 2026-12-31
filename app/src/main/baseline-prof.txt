@@ -1,0 +1,21 @@
+# Базовый профиль: классы и методы холодного старта и главной ленты компилируются заранее (AOT),
+# а не интерпретируются при первом запуске. Шаблоны с ** — по пакетам; профиль безопасен: лишнее просто игнорируется.
+# Подробности в ROADMAP/журнале: профиль написан вручную, без замера; точный профиль даст Macrobenchmark на ПК.
+Lcom/platinum/ott/ZenithApplication;
+HSPLcom/platinum/ott/ZenithApplication;->**(**)**
+Lcom/platinum/ott/MainActivity;
+HSPLcom/platinum/ott/MainActivity;->**(**)**
+Lcom/platinum/ott/navigation/**;
+HSPLcom/platinum/ott/navigation/**;->**(**)**
+Lcom/platinum/ott/presentation/screens/home/**;
+HSPLcom/platinum/ott/presentation/screens/home/**;->**(**)**
+Lcom/platinum/ott/presentation/phone/screens/PhoneHome**;
+HSPLcom/platinum/ott/presentation/phone/screens/PhoneHome**;->**(**)**
+Lcom/platinum/ott/presentation/components/**;
+HSPLcom/platinum/ott/presentation/components/**;->**(**)**
+Lcom/platinum/ott/ui/theme/**;
+HSPLcom/platinum/ott/ui/theme/**;->**(**)**
+Lcom/platinum/ott/feed/**;
+HSPLcom/platinum/ott/feed/**;->**(**)**
+Lcom/platinum/ott/core/SessionGraph;
+HSPLcom/platinum/ott/core/SessionGraph;->**(**)**

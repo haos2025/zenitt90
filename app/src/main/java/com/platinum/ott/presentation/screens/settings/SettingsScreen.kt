@@ -1,5 +1,7 @@
 package com.platinum.ott.presentation.screens.settings
 
+import com.platinum.ott.presentation.components.focusRingColor
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -393,6 +395,12 @@ private fun CategoryPage(
                 ) { viewModel.setAccent(com.platinum.ott.ui.theme.AccentColor.entries[it]) }
                 SettingsDivider()
                 OptionRow(
+                    "Рамка фокуса",
+                    com.platinum.ott.ui.theme.FocusStyle.entries.map { it.title },
+                    com.platinum.ott.ui.theme.FocusStyle.entries.indexOf(appearance.focusStyle)
+                ) { viewModel.setFocusStyle(com.platinum.ott.ui.theme.FocusStyle.entries[it]) }
+                SettingsDivider()
+                OptionRow(
                     "Картинки в карточках",
                     com.platinum.ott.ui.theme.ImageScaleMode.entries.map { it.title },
                     com.platinum.ott.ui.theme.ImageScaleMode.entries.indexOf(appearance.imageScale)
@@ -545,7 +553,7 @@ private object SettingsMemory { @Volatile var lastCategoryId: String? = null }
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun focusRing() = ClickableSurfaceDefaults.border(
-    focusedBorder = Border(BorderStroke(2.dp, MaterialTheme.colorScheme.primary), shape = ZenithShapeSmall)
+    focusedBorder = Border(BorderStroke(2.dp, focusRingColor()), shape = ZenithShapeSmall)
 )
 
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -651,7 +659,7 @@ private fun OptionRow(label: String, options: List<String>, selected: Int, dots:
                     ),
                     border = ClickableSurfaceDefaults.border(
                         border = if (isSel) Border(BorderStroke(1.5.dp, accent)) else Border.None,
-                        focusedBorder = Border(BorderStroke(2.dp, Color.White))
+                        focusedBorder = Border(BorderStroke(2.dp, focusRingColor()))
                     ),
                     scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
                     modifier = Modifier.settingsRowFocus("$label#$i", requester)

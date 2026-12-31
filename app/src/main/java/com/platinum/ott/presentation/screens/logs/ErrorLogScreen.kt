@@ -1,5 +1,7 @@
 package com.platinum.ott.presentation.screens.logs
 
+import com.platinum.ott.presentation.components.focusRingColor
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -151,7 +153,7 @@ private fun LogRow(entry: AppLog.Entry) {
             pressedContentColor = ZenithOnSurface
         ),
         border = ClickableSurfaceDefaults.border(
-            focusedBorder = Border(BorderStroke(2.dp, MaterialTheme.colorScheme.primary), shape = ZenithShapeSmall)
+            focusedBorder = Border(BorderStroke(2.dp, focusRingColor()), shape = ZenithShapeSmall)
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         modifier = Modifier.fillMaxWidth()

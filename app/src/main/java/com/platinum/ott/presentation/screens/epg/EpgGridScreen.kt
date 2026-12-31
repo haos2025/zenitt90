@@ -1,5 +1,7 @@
 package com.platinum.ott.presentation.screens.epg
 
+import com.platinum.ott.presentation.components.focusRingColor
+
 import com.platinum.ott.ui.theme.ZenithOnSurface
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -217,7 +219,7 @@ private fun EpgCategoryChip(title: String, selected: Boolean, onClick: () -> Uni
             pressedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.50f),
             pressedContentColor = ZenithOnSurface
         ),
-        border = ClickableSurfaceDefaults.border(focusedBorder = Border(BorderStroke(2.dp, MaterialTheme.colorScheme.primary))),
+        border = ClickableSurfaceDefaults.border(focusedBorder = Border(BorderStroke(2.dp, focusRingColor()))),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)
     ) {
         Text(title, style = MaterialTheme.typography.labelLarge, color = ZenithOnSurface, maxLines = 1, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
@@ -418,7 +420,7 @@ private fun ProgramCell(modifier: Modifier, slot: EpgSlot.ProgramSlot, onClick: 
         modifier
             .clip(ZenithShapeSmall)
             .background(if (isFocused) base.compositeOver(accent.copy(alpha = 0.30f)) else base)
-            .border(if (isFocused) 2.dp else 0.dp, if (isFocused) accent else Color.Transparent, ZenithShapeSmall)
+            .border(if (isFocused) 2.dp else 0.dp, if (isFocused) focusRingColor() else Color.Transparent, ZenithShapeSmall)
             .onFocusChanged { isFocused = it.isFocused; if (it.isFocused) onFocusProgram(slot) }
             .clickable(onClick = onClick)
             .padding(6.dp),

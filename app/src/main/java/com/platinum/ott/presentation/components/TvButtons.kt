@@ -73,7 +73,7 @@ fun TvPillButton(
             pressedContentColor = ZenithOnSurface
         ),
         border = ClickableSurfaceDefaults.border(
-            focusedBorder = Border(BorderStroke(2.dp, accent))
+            focusedBorder = Border(BorderStroke(2.dp, focusRingColor()))
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)
     ) {

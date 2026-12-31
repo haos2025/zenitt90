@@ -27,13 +27,24 @@ enum class HomeContentFilter(val label: String) {
     ALL("Всё"), MOVIES("Фильмы"), SERIES("Сериалы"), CHANNELS("Каналы"), PLAYLIST("Мой плейлист")
 }
 
+// Сериал определяем по самому содержимому, а не только по seriesId: у записей каталога Zenith и у части
+// плейлистов seriesId нет, но видно по номеру сезона/серии, по шаблону S01E02 / «2 сезон» / «серия 5» в названии
+// или по жанру «Сериал». Если сервер ничего такого не сообщил — запись остаётся фильмом.
+private val SERIES_TITLE_RE = Regex(
+    "(?i)(?<![a-z])s\\d{1,2}\\s?e\\d{1,3}(?!\\d)|\\d{1,2}\\s*-?\\s*(сезон|серия|сер\\.)|(сезон|серия|season|episode)\\s*\\d"
+)
+
+val Movie.isSeriesContent: Boolean
+    get() = seriesId != null || seasonNumber != null || episodeNumber != null ||
+        genre.contains("сериал", ignoreCase = true) || SERIES_TITLE_RE.containsMatchIn(title)
+
 fun Movie.matchesFilter(filter: HomeContentFilter): Boolean = when (filter) {
     HomeContentFilter.ALL -> true
     // seriesId заполняется только для эпизодов из Xtream/M3U (см. комментарий
     // в Movie.kt) — для backend-фильмов всегда null, поэтому "не эпизод"
     // здесь и есть практическое определение "Фильмы".
-    HomeContentFilter.MOVIES -> seriesId == null
-    HomeContentFilter.SERIES -> seriesId != null
+    HomeContentFilter.MOVIES -> !isSeriesContent
+    HomeContentFilter.SERIES -> isSeriesContent
     // ФИКС (аудит): Channel/ChannelStream теперь реализованы, но это не
     // Movie — засовывать канал в фильтр этого списка means either false
     // (было раньше, вкладка гарантированно пустая) либо неверная эвристика.

@@ -1,5 +1,9 @@
 package com.platinum.ott.presentation.screens.feed
 
+import com.platinum.ott.presentation.components.focusRingColor
+import com.platinum.ott.presentation.components.focusHalo
+import com.platinum.ott.presentation.components.tvStartPad
+
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -33,6 +37,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -97,7 +102,7 @@ private fun Pressable(
         modifier
             .clip(shape)
             .background(bg)
-            .border(if (focused) 2.dp else 0.dp, accent, shape)
+            .border(if (focused) 2.dp else 0.dp, focusRingColor(), shape)
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 9.dp),
@@ -118,7 +123,7 @@ internal fun FeedChip(text: String, selected: Boolean, onClick: () -> Unit, modi
 }
 
 @Composable
-internal fun Poster(path: String?, title: String, widthPx: Int, heightPx: Int, modifier: Modifier = Modifier) {
+internal fun Poster(path: String?, title: String, widthPx: Int, heightPx: Int, modifier: Modifier = Modifier, year: Int = 0) {
     val context = LocalContext.current
     val request = remember(path, widthPx, heightPx) {
         TmdbImage.posterUrl(path, widthPx)?.let { ImageRequest.Builder(context).data(it).size(widthPx, heightPx).crossfade(true).build() }
@@ -129,21 +134,31 @@ internal fun Poster(path: String?, title: String, widthPx: Int, heightPx: Int, m
             placeholder = ColorPainter(MaterialTheme.colorScheme.surface),
             error = ColorPainter(MaterialTheme.colorScheme.surfaceVariant)
         )
+    } else {
+        // TMDB знает фильм, но постера у него нет: тёмная плашка с названием и годом вместо пустой карточки.
+        Box(modifier.background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+            Column(Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    title, color = ZenithOnSurface, fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
+                    textAlign = TextAlign.Center, maxLines = 4, overflow = TextOverflow.Ellipsis
+                )
+                if (year > 0) Text(year.toString(), color = ZenithOnSurfaceVariant, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+            }
+        }
     }
 }
 
 @Composable
-internal fun CardCaption(item: FeedItem, focused: Boolean, absent: Boolean = false) {
+internal fun CardCaption(item: FeedItem, focused: Boolean) {
     Text(
-        item.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
+        item.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, fontSize = 14.sp,
         color = if (focused) ZenithOnSurface else ZenithOnSurface.copy(alpha = 0.8f)
     )
     val sub = buildString {
         if (item.year > 0) append(item.year)
         if (item.rating > 0.0) { if (isNotEmpty()) append(" · "); append("★ ").append(String.format(java.util.Locale.US, "%.1f", item.rating)) }
     }
-    if (sub.isNotEmpty()) Text(sub, maxLines = 1, fontSize = 11.sp, color = ZenithOnSurfaceVariant)
-    if (absent) Text("нет в каталоге", maxLines = 1, fontSize = 11.sp, color = ZenithOnSurfaceVariant.copy(alpha = 0.7f))
+    if (sub.isNotEmpty()) Text(sub, maxLines = 1, fontSize = 13.sp, color = ZenithOnSurfaceVariant)
 }
 
 /** Красная метка «TV» в углу постера сериала. */
@@ -151,7 +166,7 @@ internal fun CardCaption(item: FeedItem, focused: Boolean, absent: Boolean = fal
 internal fun TvBadge(modifier: Modifier = Modifier) {
     Box(
         modifier.padding(5.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xFFD32F2F)).padding(horizontal = 5.dp, vertical = 1.dp)
-    ) { Text("TV", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+    ) { Text("TV", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
 }
 
 internal fun categoryRoute(c: FeedCategory) =
@@ -167,9 +182,14 @@ internal fun PosterRow(
     catalog: Map<String, String>? = null,
     onVisible: ((FeedItem) -> Unit)? = null,
     /** Крупные заголовки (ТВ); на телефоне — компактные. */
-    large: Boolean = false
+    large: Boolean = false,
+    /** Ключ ряда для памяти фокуса экрана (ТВ-главная); null — ряд не учитывается. */
+    focusKey: String? = null
 ) {
-    val focus = rememberRowFocusState()
+    val focus = com.platinum.ott.presentation.components.rememberTrackedRowFocus(focusKey)
+    // Ключ карточки — её собственный id (а не позиция): при смене порядка/обновлении Compose не пересоздаёт карточки
+    // и не теряет фокус и прокрутку. Повторы отброшены — дубль ключа в LazyRow роняет приложение.
+    val uniqItems = remember(entry.items) { entry.items.distinctBy { it.key } }
     val density = LocalDensity.current
     val wPx = with(density) { posterW.roundToPx() }
     val hPx = with(density) { posterH.roundToPx() }
@@ -183,28 +203,28 @@ internal fun PosterRow(
         Spacer(Modifier.height(4.dp))
         LazyRow(
             state = focus.listState,
-            contentPadding = PaddingValues(start = startPad, end = startPad, top = 8.dp, bottom = 8.dp),
+            contentPadding = PaddingValues(start = tvStartPad(startPad), end = startPad, top = 8.dp, bottom = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.rowEntry(focus)
         ) {
-            itemsIndexed(entry.items, key = { i, it -> "${i}_${it.key}" }) { index, item ->
-                if (onVisible != null) LaunchedEffect(item.key) { onVisible(item) }
-                val absent = catalog?.get(item.key) == ""
+            itemsIndexed(uniqItems, key = { _, it -> it.key }) { index, item ->
+                // Пауза 300 мс: карточка, которую быстро пролистали, выходит из композиции и проверка отменяется.
+                if (onVisible != null) LaunchedEffect(item.key) { kotlinx.coroutines.delay(300); onVisible(item) }
                 FocusRowCard(
                     width = posterW, imageHeight = posterH, state = focus, index = index,
                     onClick = { onItem(item) },
                     image = {
-                        Poster(item.posterPath, item.title, wPx, hPx, Modifier.fillMaxSize().alpha(if (absent) 0.45f else 1f))
+                        Poster(item.posterPath, item.title, wPx, hPx, Modifier.fillMaxSize(), item.year)
                         if (tvBadge && item.isTv) TvBadge(Modifier.align(Alignment.TopStart))
                     },
-                    caption = { f -> CardCaption(item, f, absent) }
+                    caption = { f -> CardCaption(item, f) }
                 )
             }
             val pid = entry.personId
             if (pid != null) {
                 item(key = "person_$pid") {
                     FocusRowCard(
-                        width = posterW, imageHeight = posterH, state = focus, index = entry.items.size,
+                        width = posterW, imageHeight = posterH, state = focus, index = uniqItems.size,
                         onClick = { onPerson(pid) },
                         image = {
                             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface), contentAlignment = Alignment.Center) {
@@ -219,6 +239,18 @@ internal fun PosterRow(
     }
 }
 
+/** Оттенок плитки: цвет акцента темы со смещением тона по названию (вместо случайного цвета из хеша). */
+@Composable
+internal fun accentTint(seed: String, value: Float): Color {
+    val accent = MaterialTheme.colorScheme.primary
+    return remember(accent, seed, value) {
+        val hsv = FloatArray(3)
+        android.graphics.Color.colorToHSV(accent.toArgb(), hsv)
+        val shift = ((seed.hashCode() and 0x7fffffff) % 5 - 2) * 14f
+        Color.hsv((hsv[0] + shift + 360f) % 360f, 0.40f, value)
+    }
+}
+
 @Composable
 private fun TileFace(tile: FeedTile, vm: FeedViewModel) {
     var url by remember(tile.id) { mutableStateOf<String?>(null) }
@@ -229,8 +261,8 @@ private fun TileFace(tile: FeedTile, vm: FeedViewModel) {
     }
     val bg = when {
         tile.lightBackground -> Color(0xFFEDEDED)
-        tile.logoKind == null -> Color.hsv(((tile.id.hashCode() and 0x7fffffff) % 360).toFloat(), 0.45f, 0.36f)
-        else -> Color(0xFF22222B)
+        tile.logoKind == null -> accentTint(tile.id, 0.36f)
+        else -> MaterialTheme.colorScheme.surfaceVariant
     }
     Box(Modifier.fillMaxSize().background(bg), contentAlignment = Alignment.Center) {
         val u = url
@@ -258,7 +290,7 @@ internal fun TileRow(entry: FeedEntry.Tiles, vm: FeedViewModel, startPad: Dp, la
         Spacer(Modifier.height(4.dp))
         LazyRow(
             state = focus.listState,
-            contentPadding = PaddingValues(start = startPad, end = startPad, top = 8.dp, bottom = 8.dp),
+            contentPadding = PaddingValues(start = tvStartPad(startPad), end = startPad, top = 8.dp, bottom = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.rowEntry(focus)
         ) {
@@ -363,12 +395,12 @@ private fun GridPoster(item: FeedItem, onClick: () -> Unit) {
     Column {
         Box(
             Modifier.fillMaxWidth().aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(com.platinum.ott.ui.theme.ZenithShapeSmall)
                 .background(MaterialTheme.colorScheme.surface)
-                .border(if (focused) 3.dp else 0.dp, accent, RoundedCornerShape(10.dp))
+                .focusHalo(focused, com.platinum.ott.ui.theme.ZenithShapeSmall).border(if (focused) 3.dp else 0.dp, focusRingColor(), com.platinum.ott.ui.theme.ZenithShapeSmall)
                 .onFocusChanged { focused = it.isFocused }
                 .clickable(onClick = onClick)
-        ) { Poster(item.posterPath, item.title, wPx, hPx, Modifier.fillMaxSize()) }
+        ) { Poster(item.posterPath, item.title, wPx, hPx, Modifier.fillMaxSize(), item.year) }
         Spacer(Modifier.height(4.dp))
         CardCaption(item, focused)
     }
@@ -392,7 +424,7 @@ private val AsianLabels = listOf("ничего", "мангу и донхуа", "
 
 @Composable
 private fun SettingLine(label: String, value: String, onClick: () -> Unit) {
-    Pressable(onClick, Modifier.fillMaxWidth().padding(vertical = 2.dp), shape = RoundedCornerShape(10.dp)) {
+    Pressable(onClick, Modifier.fillMaxWidth().padding(vertical = 2.dp), shape = com.platinum.ott.ui.theme.ZenithShapeSmall) {
         Text(label, Modifier.weight(1f), color = ZenithOnSurface, fontSize = 15.sp)
         Text(value, color = MaterialTheme.colorScheme.primary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
     }
@@ -425,7 +457,7 @@ internal fun FeedSettingsDialog(vm: FeedViewModel, onDismiss: (changed: Boolean)
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(
                 Modifier.widthIn(max = 640.dp).fillMaxWidth().fillMaxHeight(0.92f)
-                    .clip(RoundedCornerShape(16.dp)).background(ZenithSurface).padding(18.dp)
+                    .clip(com.platinum.ott.ui.theme.ZenithShapeMedium).background(ZenithSurface).padding(18.dp)
             ) {
                 Text("Настройки ленты", style = MaterialTheme.typography.titleLarge, color = ZenithOnSurface)
                 Text("Подборки ниже действуют в режиме «Основная».", color = ZenithOnSurfaceVariant, fontSize = 12.sp)

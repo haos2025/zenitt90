@@ -1,5 +1,7 @@
 package com.platinum.ott.presentation.screens.detail
 
+import com.platinum.ott.presentation.components.focusRingColor
+
 import androidx.compose.foundation.BorderStroke
 import com.platinum.ott.presentation.components.episodeDisplayTitle
 import androidx.compose.foundation.background
@@ -216,7 +218,7 @@ private fun SeriesChip(title: String, selected: Boolean, selectOnFocus: Boolean,
             pressedContainerColor = accent.copy(alpha = 0.50f),
             pressedContentColor = ZenithOnSurface
         ),
-        border = ClickableSurfaceDefaults.border(focusedBorder = Border(BorderStroke(2.dp, accent))),
+        border = ClickableSurfaceDefaults.border(focusedBorder = Border(BorderStroke(2.dp, focusRingColor()))),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)
     ) {
         Text(title, style = MaterialTheme.typography.labelLarge, color = ZenithOnSurface, maxLines = 1, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
@@ -242,7 +244,7 @@ private fun EpisodeItem(ep: Movie, hist: WatchHistoryEntity?, compact: Boolean, 
             pressedContainerColor = accent.copy(alpha = 0.40f),
             pressedContentColor = ZenithOnSurface
         ),
-        border = ClickableSurfaceDefaults.border(focusedBorder = Border(BorderStroke(2.dp, accent))),
+        border = ClickableSurfaceDefaults.border(focusedBorder = Border(BorderStroke(2.dp, focusRingColor()))),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)
     ) {
         if (compact) {
@@ -327,7 +329,7 @@ private fun SeasonPickerDialog(items: List<Triple<Int?, Int, Int>>, current: Int
                             pressedContainerColor = accent.copy(alpha = 0.46f),
                             pressedContentColor = ZenithOnSurface
                         ),
-                        border = ClickableSurfaceDefaults.border(focusedBorder = Border(BorderStroke(2.dp, accent))),
+                        border = ClickableSurfaceDefaults.border(focusedBorder = Border(BorderStroke(2.dp, focusRingColor()))),
                         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)
                     ) {
                         Row(Modifier.fillMaxWidth().padding(horizontal = ZenithDimens.paddingM, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {

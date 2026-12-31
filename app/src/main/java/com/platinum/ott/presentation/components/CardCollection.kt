@@ -138,7 +138,7 @@ fun PosterListRow(
             modifier = Modifier.weight(1f).onFocusChanged { focused = it.hasFocus },
             shape = ZenithShapeMedium,
             colors = CardDefaults.cardColors(containerColor = if (focused) ZenithSurfaceVariant else ZenithSurfaceVariant.copy(alpha = 0.5f)),
-            border = if (focused) BorderStroke(3.dp, MaterialTheme.colorScheme.primary) else null
+            border = if (focused) BorderStroke(3.dp, focusRingColor()) else null
         ) {
             Row(Modifier.padding(contentPadding), verticalAlignment = Alignment.CenterVertically) {
                 AsyncImage(

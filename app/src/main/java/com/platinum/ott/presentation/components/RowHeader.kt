@@ -35,6 +35,12 @@ import androidx.compose.ui.unit.sp
 import com.platinum.ott.ui.theme.ZenithOnSurface
 
 /**
+ * Левое поле ТВ-главной. Боковая панель (88 dp) уже стоит в зоне безопасных полей экрана, поэтому слева от неё
+ * хватает 24 dp, а не 56 (иначе поле выходило двойным); справа остаются 56 dp. Телефонные отступы не меняются.
+ */
+fun tvStartPad(pad: Dp): Dp = if (pad == 56.dp) 24.dp else pad
+
+/**
  * Единый заголовок ряда главной: название и (если у ряда есть полная страница) пилюля «Ещё ›» рядом с ним.
  * [large] — размеры для ТВ; без него — компактные, для телефона.
  * Пилюля стоит над рядом и берёт фокус пультом (стрелка вверх от карточки), поэтому «Ещё» больше не лежит
@@ -51,7 +57,7 @@ fun RowHeader(
     onMore: (() -> Unit)? = null
 ) {
     Row(
-        modifier.fillMaxWidth().padding(start = startPad + 6.dp, end = startPad, bottom = if (large) 6.dp else 2.dp),
+        modifier.fillMaxWidth().padding(start = tvStartPad(startPad), end = startPad, bottom = if (large) 6.dp else 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (icon != null) {
@@ -83,7 +89,7 @@ private fun MorePill(onClick: () -> Unit, large: Boolean) {
             .height(if (large) 36.dp else 30.dp)
             .clip(shape)
             .background(if (focused) accent.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.08f))
-            .border(if (focused) 2.dp else 0.dp, accent, shape)
+            .border(if (focused) 2.dp else 0.dp, focusRingColor(), shape)
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick)
             .padding(start = if (large) 16.dp else 12.dp, end = if (large) 8.dp else 6.dp),

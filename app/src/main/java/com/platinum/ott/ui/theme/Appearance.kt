@@ -33,6 +33,17 @@ enum class ImageScaleMode(val id: String, val title: String) {
     }
 }
 
+/** Как выглядит фокус на ТВ: белая рамка, рамка акцентного цвета или рамка акцента с мягким внешним ободом. */
+enum class FocusStyle(val id: String, val title: String) {
+    WHITE("white", "А · Белая рамка"),
+    ACCENT("accent", "Б · Рамка акцента"),
+    GLOW("glow", "В · Акцент и обод");
+
+    companion object {
+        fun fromId(id: String?): FocusStyle = entries.firstOrNull { it.id == id } ?: ACCENT
+    }
+}
+
 /** Размер элементов каталога: 4 шага, шаг 1 — как было до появления настройки. */
 val SIZE_STEP_TITLES = listOf("Мелкий", "Обычный", "Крупный", "Очень крупный")
 val SIZE_STEP_MULTIPLIERS = listOf(0.85f, 1.0f, 1.15f, 1.3f)
@@ -80,6 +91,7 @@ data class AppearanceSettings(
     val sizeStep: Int = DEFAULT_SIZE_STEP,
     val accent: AccentColor = AccentColor.CYAN,
     val imageScale: ImageScaleMode = ImageScaleMode.AUTO,
+    val focusStyle: FocusStyle = FocusStyle.ACCENT,
     val cardStyles: Map<CardSection, CardStyle> = emptyMap(),
     val tvLayout: TvLayout = TvLayout.GRID
 ) {

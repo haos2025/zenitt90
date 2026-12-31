@@ -1,5 +1,7 @@
 package com.platinum.ott.presentation.screens.sources
 
+import com.platinum.ott.presentation.components.focusRingColor
+
 import com.platinum.ott.ui.theme.ZenithOnSurface
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -156,7 +158,7 @@ fun SourcesScreen(
         }
 
         Spacer(Modifier.height(ZenithDimens.paddingL))
-        Button(scale = ButtonDefaults.scale(focusedScale = 1f), border = ButtonDefaults.border(focusedBorder = Border(BorderStroke(3.dp, Color.White))), onClick = onAddSourceClick, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+        Button(scale = ButtonDefaults.scale(focusedScale = 1f), border = ButtonDefaults.border(focusedBorder = Border(BorderStroke(3.dp, focusRingColor()))), onClick = onAddSourceClick, modifier = Modifier.align(Alignment.CenterHorizontally)) {
             Text("+ Добавить источник")
         }
     }
@@ -190,7 +192,7 @@ private fun OpenSourcesCard(status: String?, busy: Boolean, onAdd: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall, color = ZenithOnSurface.copy(alpha = 0.5f)
                 )
             }
-            Button(scale = ButtonDefaults.scale(focusedScale = 1f), border = ButtonDefaults.border(focusedBorder = Border(BorderStroke(3.dp, Color.White))), onClick = onAdd, enabled = !busy) {
+            Button(scale = ButtonDefaults.scale(focusedScale = 1f), border = ButtonDefaults.border(focusedBorder = Border(BorderStroke(3.dp, focusRingColor()))), onClick = onAdd, enabled = !busy) {
                 Text(if (busy) "Загрузка…" else "Подключить")
             }
         }
@@ -238,7 +240,7 @@ private fun SourceCard(
             .onFocusChanged { rowFocused = it.hasFocus }
             .clip(ZenithShapeMedium)
             .background(if (rowFocused) ZenithOnSurface.copy(alpha = 0.14f) else ZenithSurface)
-            .border(if (rowFocused) 2.dp else 0.dp, if (rowFocused) ZenithOnSurface.copy(alpha = 0.7f) else Color.Transparent, ZenithShapeMedium)
+            .border(if (rowFocused) 2.dp else 0.dp, if (rowFocused) focusRingColor() else Color.Transparent, ZenithShapeMedium)
     ) {
         Row(
             Modifier.padding(ZenithDimens.paddingM).fillMaxWidth(),

@@ -1,7 +1,13 @@
 package com.platinum.ott.presentation.phone.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -89,7 +95,8 @@ fun PhoneHomeHeader(pad: Dp, onRefresh: () -> Unit, onSettings: () -> Unit) {
 @Composable
 private fun PhoneRoundButton(icon: ImageVector, description: String, onClick: () -> Unit) {
     Box(
-        Modifier.size(44.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.07f)).clickable(onClick = onClick),
+        Modifier.size(44.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.07f))
+            .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Icon(icon, contentDescription = description, tint = ZenithOnSurface, modifier = Modifier.size(22.dp))
@@ -100,9 +107,10 @@ private fun PhoneRoundButton(icon: ImageVector, description: String, onClick: ()
 private fun PhoneIconTile(label: String, icon: ImageVector, selected: Boolean, onClick: () -> Unit) {
     val accent = MaterialTheme.colorScheme.primary
     Column(
-        Modifier.size(92.dp, 80.dp).clip(RoundedCornerShape(18.dp))
+        Modifier.size(92.dp, 80.dp).clip(com.platinum.ott.ui.theme.ZenithShapeSmall)
             .background(if (selected) accent.copy(alpha = 0.16f) else SurfaceSoft)
-            .clickable(onClick = onClick)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { if (selected) stateDescription = "Включено" }
             .padding(horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
@@ -122,8 +130,7 @@ private fun shortLabel(f: HomeContentFilter) = if (f == HomeContentFilter.PLAYLI
 @Composable
 fun PhoneHomeTop(
     mode: FeedMode, filter: HomeContentFilter,
-    onMode: (FeedMode) -> Unit, onSections: () -> Unit, onChannels: () -> Unit,
-    onFavorites: () -> Unit, onHistory: () -> Unit,
+    onMode: (FeedMode) -> Unit, onSections: () -> Unit,
     onFilter: (HomeContentFilter) -> Unit, onRefresh: () -> Unit, onSettings: () -> Unit,
     pad: Dp = 16.dp
 ) {
@@ -132,8 +139,6 @@ fun PhoneHomeTop(
         PhoneHomeHeader(pad, onRefresh, onSettings)
         Spacer(Modifier.height(14.dp))
         LazyRow(contentPadding = PaddingValues(horizontal = pad), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            item(key = "t_fav") { PhoneIconTile("Избранное", Icons.Outlined.FavoriteBorder, false, onFavorites) }
-            item(key = "t_hist") { PhoneIconTile("История", Icons.Outlined.History, false, onHistory) }
             item(key = "t_sections") { PhoneIconTile("Разделы", Icons.Outlined.GridView, false, onSections) }
             item(key = "t_new") {
                 PhoneIconTile("Новинки Мир", Icons.Outlined.Public, mode == FeedMode.NEW) { onMode(if (mode == FeedMode.NEW) FeedMode.MAIN else FeedMode.NEW) }
@@ -144,25 +149,26 @@ fun PhoneHomeTop(
             item(key = "t_kids") {
                 PhoneIconTile("Детское", Icons.Outlined.ChildCare, mode == FeedMode.KIDS) { onMode(if (mode == FeedMode.KIDS) FeedMode.MAIN else FeedMode.KIDS) }
             }
-            item(key = "t_channels") { PhoneIconTile("Каналы", Icons.Outlined.Tv, false, onChannels) }
         }
         Spacer(Modifier.height(12.dp))
+        // Сегменты одинаковой ширины делят строку поровну: на любом экране (в т.ч. 320–360 dp) все четыре помещаются.
         Row(
-            Modifier.padding(horizontal = pad).clip(RoundedCornerShape(999.dp)).background(SurfaceSoft).padding(4.dp),
+            Modifier.padding(horizontal = pad).fillMaxWidth().clip(com.platinum.ott.ui.theme.ZenithShapePill).background(SurfaceSoft).padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             HomeFilters.forEach { f ->
                 val selected = f == filter
                 Box(
-                    Modifier.clip(RoundedCornerShape(999.dp))
+                    Modifier.weight(1f).clip(com.platinum.ott.ui.theme.ZenithShapePill)
                         .background(if (selected) accent else Color.Transparent)
-                        .clickable { onFilter(f) }
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .selectable(selected = selected, role = Role.Tab, onClick = { onFilter(f) })
+                        .padding(horizontal = 4.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        shortLabel(f), fontSize = 14.sp, maxLines = 1,
+                        shortLabel(f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                        color = if (selected) MaterialTheme.colorScheme.onPrimary else Color(0xFFC9D3E5)
+                        color = if (selected) MaterialTheme.colorScheme.onPrimary else ZenithOnSurfaceVariant
                     )
                 }
             }
@@ -174,13 +180,17 @@ fun PhoneHomeTop(
  * Карточка телефона: картинка (постер 118×177 или широкая 224×126), под ней название и подпись.
  * Форма задаётся рядом ([wide]) и внутри ряда не меняется. [progress] — полоса просмотра внизу картинки.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PhoneCard(
     title: String, subtitle: String?, poster: String, wide: Boolean, onClick: () -> Unit,
-    progress: Float? = null
+    progress: Float? = null,
+    onLongClick: (() -> Unit)? = null
 ) {
-    val w = if (wide) 224.dp else 118.dp
-    val h = if (wide) 126.dp else 177.dp
+    // Размер карточки — настройка «Внешний вид → размер» (как на ТВ): 0,85 / 1 / 1,15 / 1,3 от базового.
+    val k = LocalAppearance.current.sizeMultiplier
+    val w = (if (wide) 224.dp else 118.dp) * k
+    val h = (if (wide) 126.dp else 177.dp) * k
     val density = LocalDensity.current
     val context = LocalContext.current
     val wPx = with(density) { w.roundToPx() }
@@ -198,11 +208,13 @@ fun PhoneCard(
     val request = remember(poster, wPx, hPx) {
         if (poster.isBlank()) null else ImageRequest.Builder(context).data(poster).size(wPx, hPx).crossfade(true).build()
     }
-    Column(Modifier.width(w).clickable(onClick = onClick)) {
-        Box(Modifier.size(w, h).clip(RoundedCornerShape(14.dp)).background(SurfaceSoft)) {
+    Column(Modifier.width(w).let { m -> if (onLongClick != null) m.combinedClickable(onClick = onClick, onLongClick = onLongClick) else m.clickable(onClick = onClick) }) {
+        Box(Modifier.size(w, h).clip(com.platinum.ott.ui.theme.ZenithShapeSmall).background(SurfaceSoft)) {
             if (request != null) {
                 AsyncImage(
                     model = request, contentDescription = title, contentScale = scale, modifier = Modifier.fillMaxSize(),
+                    // Широкий кадр обрезается по верхнему краю: лица обычно в верхней части и не отрезаются.
+                    alignment = if (wide) Alignment.TopCenter else Alignment.Center,
                     onSuccess = {
                         val d = it.result.drawable
                         if (d.intrinsicWidth > 0 && d.intrinsicHeight > 0) aspect = d.intrinsicWidth.toFloat() / d.intrinsicHeight
@@ -232,16 +244,20 @@ fun PhoneCard(
 @Composable
 fun PhoneContinueRow(
     title: String, entries: List<WatchHistoryEntity>, onClick: (String) -> Unit,
-    icon: ImageVector? = null, tint: Color = ZenithOnSurface, pad: Dp = 16.dp
+    icon: ImageVector? = null, tint: Color = ZenithOnSurface, pad: Dp = 16.dp,
+    onLongClick: ((String) -> Unit)? = null,
+    sourceLabels: Map<String, String> = emptyMap()
 ) {
     Column {
         RowHeader(title, startPad = pad, icon = icon, tint = tint)
+        val distinctEntries = remember(entries) { entries.distinctBy { it.contentId } }
         LazyRow(contentPadding = PaddingValues(horizontal = pad, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(entries.distinctBy { it.contentId }, key = { it.contentId }) { e ->
+            items(distinctEntries, key = { it.contentId }) { e ->
                 PhoneCard(
-                    title = e.title, subtitle = remainingLabel(e), poster = e.poster ?: "", wide = true,
+                    title = e.title, subtitle = listOfNotNull(sourceLabels[e.contentId], remainingLabel(e)).joinToString(" · ").ifBlank { null }, poster = e.poster ?: "", wide = true,
                     onClick = { onClick(e.contentId) },
-                    progress = if (e.durationMs > 0) (e.positionMs.toFloat() / e.durationMs).coerceIn(0f, 1f) else null
+                    progress = if (e.durationMs > 0) (e.positionMs.toFloat() / e.durationMs).coerceIn(0f, 1f) else null,
+                    onLongClick = onLongClick?.let { f -> { f(e.contentId) } }
                 )
             }
         }

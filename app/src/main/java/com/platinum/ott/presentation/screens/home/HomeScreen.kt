@@ -1,6 +1,8 @@
 package com.platinum.ott.presentation.screens.home
 
-import com.platinum.ott.navigation.navigateToTab
+import com.platinum.ott.presentation.components.focusHalo
+import com.platinum.ott.presentation.components.focusRingColor
+
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -33,15 +35,21 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
+import com.platinum.ott.presentation.components.FocusMemory
+import com.platinum.ott.presentation.components.LocalFocusMemory
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -92,7 +100,9 @@ import com.platinum.ott.presentation.screens.feed.categoryRoute
 import com.platinum.ott.ui.theme.ZenithOnSurface
 import com.platinum.ott.ui.theme.ZenithSecondary
 import com.platinum.ott.ui.theme.ZenithOnSurfaceVariant
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 // ---------------------------------------------------------------------------------------------
 // Единая главная (ТВ): лента подборок TMDB — основа, свои ряды (продолжить просмотр, выходы эпизодов,
@@ -105,7 +115,11 @@ internal val HomeFilters = listOf(HomeContentFilter.ALL, HomeContentFilter.MOVIE
 internal sealed interface HomeBlock { val key: String }
 internal class TopBlock : HomeBlock { override val key = "top" }
 /** Ряд «Продолжить»: [playlist] = false — из каталога Zenith («Продолжить просмотр»), true — из своего плейлиста («Продолжить из плейлиста»). */
-internal class ContinueBlock(val playlist: Boolean, val entries: List<WatchHistoryEntity>) : HomeBlock {
+internal class ContinueBlock(
+    val playlist: Boolean, val entries: List<WatchHistoryEntity>,
+    /** contentId → название источника; заполнено, только когда источников плейлиста несколько. */
+    val labels: Map<String, String> = emptyMap()
+) : HomeBlock {
     override val key = if (playlist) "continue_playlist" else "continue"
 }
 internal class EpisodesBlock : HomeBlock { override val key = "episodes" }
@@ -113,10 +127,16 @@ internal class CatalogBlock(
     override val key: String, val title: String, val movies: List<Movie>, val playlist: Boolean,
     val autoShape: Boolean = false,
     /** Форма карточек, заданная в настройках источника: true — широкие, false — постеры, null — не задана. */
-    val forceWide: Boolean? = null
+    val forceWide: Boolean? = null,
+    /** Весь ряд целиком, если на главной он обрезан до «Карточек в ряду» (для «Ещё ›»); null — ряд показан полностью. */
+    val all: List<Movie>? = null
 ) : HomeBlock
 internal class FeedBlock(override val key: String, val entry: FeedEntry) : HomeBlock
-internal class NoteBlock(override val key: String, val text: String, val actionLabel: String?, val action: (() -> Unit)?) : HomeBlock
+internal class NoteBlock(
+    override val key: String, val text: String, val actionLabel: String?, val action: (() -> Unit)?,
+    /** Вторая кнопка заметки (например «Настройки»); null — нет. */
+    val action2Label: String? = null, val action2: (() -> Unit)? = null
+) : HomeBlock
 
 /** Настройки показа источников на главной ([HomeSourceStore]) и названия источников (по порядку приоритета). */
 internal class HomeSources(
@@ -126,7 +146,13 @@ internal class HomeSources(
     val web: com.platinum.ott.data.repository.WebCatalogConfig = com.platinum.ott.data.repository.WebCatalogConfig(),
     /** Дополнительные каталоги веб-архива (все, включая выключенные) с загруженными тайтлами. */
     val extras: List<ExtraCatalogData> = emptyList(),
-    val onRetryExtras: () -> Unit = {}
+    val onRetryExtras: () -> Unit = {},
+    /** п.10: досмотренная серия → запись про следующую (null — серии кончились); нет ключа — не выяснено. */
+    val nextEpisodes: Map<String, WatchHistoryEntity?> = emptyMap(),
+    /** Открыть настройки (для заметки «ключ TMDB»). */
+    val onOpenSettings: () -> Unit = {},
+    /** Сбросить фильтр и режим (кнопка в заметке «пусто»). */
+    val onResetFilter: () -> Unit = {}
 ) {
     /** Настройки каталога, которому принадлежит запись истории/избранного; null — не запись каталога или каталог удалён. */
     fun configOf(id: String): com.platinum.ott.data.repository.WebCatalogConfig? {
@@ -151,12 +177,13 @@ private fun webCatalogRows(
     )
     val rows = ArrayList<CatalogBlock>()
     for ((g, list) in ordered) {
-        val row = cfg.sorted(list).let { if (cfg.perRow > 0) it.take(cfg.perRow) else it }
+        val full = cfg.sorted(list)
+        val row = if (cfg.perRow > 0) full.take(cfg.perRow) else full
         if (row.isEmpty()) continue
         // Главный каталог — ряды по названию жанра; дополнительные подписаны именем каталога.
         val key = if (additional) "catalog_${cfg.id}_$g" else "catalog_$g"
         val title = if (!additional) g else if (g == "Каталог") cfg.name else "${cfg.name} · $g"
-        rows.add(CatalogBlock(key, title, row, false, false, forceWide))
+        rows.add(CatalogBlock(key, title, row, false, false, forceWide, full.takeIf { it.size > row.size }))
     }
     return rows
 }
@@ -198,6 +225,10 @@ internal fun buildHomeBlocks(
 ): List<HomeBlock> {
     val out = ArrayList<HomeBlock>()
     out.add(TopBlock())
+    // Сервер каталога не ответил, на экране — сохранённые данные: говорим об этом и даём «Повторить».
+    if ((uiState as? HomeUiState.Success)?.isOffline == true && sources.web.enabled && sources.web.showOnHome) {
+        out.add(NoteBlock("note_offline", "Каталог не ответил — показаны сохранённые данные.", "Повторить", onRetryCatalog))
+    }
     val web = sources.web
     val own = mode == FeedMode.MAIN
     val ownOnly = filter == HomeContentFilter.PLAYLIST
@@ -235,7 +266,10 @@ internal fun buildHomeBlocks(
             }
 
         // «Продолжить»: каталог Zenith и свой плейлист — РАЗНЫЕ ряды; каналы сюда не попадают.
-        val resumable = continueWatching.filter { e -> !e.contentId.startsWith("ch_") }
+        val resumable = continueWatching
+            .filter { e -> !e.contentId.startsWith("ch_") }
+            .mapNotNull { e -> if (e.completed && e.contentId in sources.nextEpisodes) sources.nextEpisodes[e.contentId] else e }
+            .distinctBy { it.contentId }
         if (filter == HomeContentFilter.ALL) {
             // Просмотренный до конца фильм скрыт (у сериала остаётся запись последней серии).
             // Записи веб-архива скрыты, пока он выключен, и подчиняются его фильтрам (источник, скрытые тайтлы, «досмотренное»).
@@ -246,7 +280,7 @@ internal fun buildHomeBlocks(
                 return !(cfg.hideWatched && (e.completed || historyProgress(e) > 0.95f))
             }
             val fromCatalog = resumable.filter { !isPlaylistVodId(it.contentId) && !(it.completed && it.seriesId == null) && webOk(it) }
-            if (fromCatalog.isNotEmpty()) out.add(ContinueBlock(false, fromCatalog))
+            if (fromCatalog.isNotEmpty()) out.add(ContinueBlock(false, fromCatalog.take(CONTINUE_ROW_MAX)))
         }
         if (filter == HomeContentFilter.ALL || ownOnly) {
             val fromPlaylist = resumable.filter { e ->
@@ -256,7 +290,11 @@ internal fun buildHomeBlocks(
                 val watched = e.completed || historyProgress(e) > 0.95f
                 !(watched && (st.hideWatched || e.seriesId == null))
             }
-            if (fromPlaylist.isNotEmpty()) out.add(ContinueBlock(true, fromPlaylist))
+            if (fromPlaylist.isNotEmpty()) {
+                val shown = fromPlaylist.take(CONTINUE_ROW_MAX)
+                val labels = if (sources.labels.size > 1) shown.mapNotNull { e -> entrySource(e)?.let { sid -> sources.labels[sid]?.let { e.contentId to it } } }.toMap() else emptyMap()
+                out.add(ContinueBlock(true, shown, labels))
+            }
         }
         if (filter == HomeContentFilter.ALL && schedule.isNotEmpty()) out.add(EpisodesBlock())
 
@@ -274,7 +312,10 @@ internal fun buildHomeBlocks(
             val forceWide: Boolean? = when (st.shape) { HomeCardShape.AUTO -> null; HomeCardShape.POSTER -> false; HomeCardShape.WIDE -> true }
             fun limit(l: List<Movie>) = if (st.perRow > 0) l.take(st.perRow) else l
             fun addRow(key: String, title: String, list: List<Movie>) {
-                if (list.isNotEmpty()) out.add(CatalogBlock("pl_${sid}_$key", title, limit(list), true, autoShape, forceWide))
+                if (list.isNotEmpty()) {
+                    val shown = limit(list)
+                    out.add(CatalogBlock("pl_${sid}_$key", title, shown, true, autoShape, forceWide, list.takeIf { it.size > shown.size }))
+                }
             }
             // Включённые группы — каждая отдельным рядом, в порядке, выбранном пользователем.
             val groupNames = st.groupOrder.filter { it in st.enabledGroups } + st.enabledGroups.filter { it !in st.groupOrder }
@@ -309,7 +350,7 @@ internal fun buildHomeBlocks(
             }
         }
         when (val st = uiState) {
-            is HomeUiState.Error -> out.add(NoteBlock("note_catalog", "Каталог «${web.name}» недоступен: ${st.message}", "Повторить", onRetryCatalog))
+            is HomeUiState.Error -> if (web.enabled && web.showOnHome) out.add(NoteBlock("note_catalog", "Каталог «${web.name}» недоступен: ${st.message}", "Повторить", onRetryCatalog))
             is HomeUiState.Success -> if (all.none { it.isPlaylistSourced } && mixedRows.isEmpty() && afterRows.isEmpty() && endRows.isEmpty() && resumable.isEmpty() && (filter == HomeContentFilter.ALL || ownOnly)) {
                 out.add(NoteBlock("note_sources", "Добавьте источник (плейлист или Xtream), чтобы здесь появились ваши фильмы и сериалы.", "Источники", onSources))
             }
@@ -322,9 +363,15 @@ internal fun buildHomeBlocks(
     var ci = 0
     repeat(2) { if (ci < mixedRows.size) out.add(mixedRows[ci++]) }
     var tmdbRows = 0
-    entries.forEachIndexed { i, e ->
-        val f = e.filtered(filter) ?: return@forEachIndexed
-        out.add(FeedBlock("${i}_${f.id}", f))
+    // Ключ блока — id ряда (не позиция): порядок меняется, а Compose сохраняет фокус и прокрутку ряда.
+    // Повтор id получает суффикс — дубль ключа в LazyColumn роняет приложение.
+    val usedKeys = HashSet<String>()
+    entries.forEach { e ->
+        val f = e.filtered(filter) ?: return@forEach
+        var k = "feed_${f.id}"
+        var n = 2
+        while (!usedKeys.add(k)) k = "feed_${f.id}_${n++}"
+        out.add(FeedBlock(k, f))
         if (f is FeedEntry.Row) {
             tmdbRows++
             if (tmdbRows % 2 == 0 && ci < mixedRows.size) out.add(mixedRows[ci++])
@@ -333,9 +380,36 @@ internal fun buildHomeBlocks(
     if (!feedLoading) while (ci < mixedRows.size) out.add(mixedRows[ci++])
     endRows.forEach { out.add(it) }
     if (entries.isEmpty() && !feedLoading && !ownOnly) {
-        out.add(NoteBlock("note_feed", "Не удалось собрать ленту TMDB. Проверьте интернет и ключ TMDB.", "Повторить", onRetryFeed))
+        out.add(NoteBlock("note_feed", "Не удалось собрать ленту TMDB. Проверьте интернет и ключ TMDB.", "Повторить", onRetryFeed, "Настройки", sources.onOpenSettings))
+    }
+    // Пусто из-за фильтра или режима («Детское», «Фильмы»…): говорим об этом и даём выход.
+    val nothingToShow = out.none { it !is TopBlock && it !is NoteBlock }
+    if (nothingToShow && !feedLoading && (filter != HomeContentFilter.ALL || mode != FeedMode.MAIN) && uiState !is HomeUiState.Loading) {
+        out.add(NoteBlock("note_empty", "В этом разделе пока ничего нет.", "Сбросить фильтр", sources.onResetFilter))
     }
     return out
+}
+
+/** Сколько карточек максимум в каждом из двух рядов «Продолжить» (каждый набирается отдельно, один не вытесняет другой). */
+private const val CONTINUE_ROW_MAX = 20
+
+/**
+ * Список блоков главной: первый раз строится сразу (чтобы при возврате с экрана фильма прокрутка восстановилась),
+ * все следующие пересчёты идут в фоновом потоке — на Стике большой плейлист (группировка, сортировка) раньше
+ * считался прямо в кадре и подвешивал экран при каждой подгрузке ленты или смене истории.
+ * Пока считается новое, на экране остаётся прежний список. [keys] — всё, от чего зависит результат.
+ */
+@Composable
+internal fun rememberHomeBlocks(vararg keys: Any?, build: () -> List<HomeBlock>): State<List<HomeBlock>> {
+    val buildNow by rememberUpdatedState(build)
+    val blocks = remember { mutableStateOf(build()) }
+    var first by remember { mutableStateOf(true) }
+    LaunchedEffect(*keys) {
+        if (first) { first = false; return@LaunchedEffect }
+        val fresh = withContext(Dispatchers.Default) { buildNow() }
+        blocks.value = fresh
+    }
+    return blocks
 }
 
 @Composable
@@ -358,6 +432,9 @@ fun HomeScreen(
     val filter = HomeFilters[filterIdx.coerceIn(0, HomeFilters.lastIndex)]
     var showSettings by remember { mutableStateOf(false) }
     var showSections by remember { mutableStateOf(false) }
+    // «Обновить»: 1 — идёт загрузка (крутилка на кнопке), 2 — готово («Обновлено» на пару секунд), 0 — покой.
+    var refreshTick by remember { mutableIntStateOf(0) }
+    var refreshState by remember { mutableIntStateOf(0) }
     var opening by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
@@ -382,13 +459,22 @@ fun HomeScreen(
     val webCatalog by viewModel.webCatalog.collectAsStateWithLifecycle()
     val extraCatalogs by viewModel.extraCatalogs.collectAsStateWithLifecycle()
     val sourceLabels = viewModel.sourceLabels
-    val blocks: List<HomeBlock> = remember(uiState, continueWatching, schedule, entries, mode, filter, genrePriority, feedLoading, homeSettings, sourceLabels, webCatalog, extraCatalogs) {
+    val nextEpisodes by viewModel.nextEpisodes.collectAsStateWithLifecycle()
+    LaunchedEffect(continueWatching) { viewModel.resolveNextEpisodes(continueWatching) }
+    // Ключи пересчёта — содержимое, а не само состояние: флаги «грузится ещё» (isLoadingMore/isBackendLoading)
+    // не должны заново группировать и сортировать весь плейлист.
+    val ui = uiState
+    val blocks: List<HomeBlock> by rememberHomeBlocks(
+        (ui as? HomeUiState.Success)?.movies, (ui as? HomeUiState.Error)?.message, ui is HomeUiState.Loading,
+        (ui as? HomeUiState.Success)?.isOffline,
+        continueWatching, schedule, entries, mode, filter, genrePriority, feedLoading, homeSettings, sourceLabels, webCatalog, extraCatalogs, nextEpisodes
+    ) {
         buildHomeBlocks(
-            uiState, continueWatching, schedule, entries, mode, filter, genrePriority, feedLoading,
+            ui, continueWatching, schedule, entries, mode, filter, genrePriority, feedLoading,
             onRetryCatalog = { viewModel.loadCatalog() },
             onSources = { navController.navigate("sources") },
-            onRetryFeed = { feedVm.reload() },
-            sources = HomeSources(homeSettings, sourceLabels, webCatalog, extraCatalogs) { viewModel.loadExtras() }
+            onRetryFeed = { feedVm.refresh() },
+            sources = HomeSources(homeSettings, sourceLabels, webCatalog, extraCatalogs, { viewModel.loadExtras() }, nextEpisodes, onOpenSettings = { navController.navigate("settings") }, onResetFilter = { if (mode != FeedMode.MAIN) feedVm.setMode(FeedMode.MAIN); filterIdx = 0 })
         )
     }
 
@@ -407,10 +493,44 @@ fun HomeScreen(
         }
     }
 
+    val loadingNow by rememberUpdatedState(feedLoading || uiState is HomeUiState.Loading || (uiState as? HomeUiState.Success)?.isBackendLoading == true)
+    LaunchedEffect(refreshTick) {
+        if (refreshTick == 0) return@LaunchedEffect
+        refreshState = 1
+        kotlinx.coroutines.delay(400) // дать загрузке стартовать
+        kotlinx.coroutines.withTimeoutOrNull(30_000) { snapshotFlow { loadingNow }.first { !it } }
+        refreshState = 2
+        kotlinx.coroutines.delay(2_000)
+        refreshState = 0
+    }
+
     val showSpinner by remember(blocks, uiState, feedLoading, loadingMore, filter) {
         derivedStateOf { (filter != HomeContentFilter.PLAYLIST && (loadingMore || feedLoading)) || (uiState is HomeUiState.Loading && mode == FeedMode.MAIN && blocks.size <= 1) }
     }
 
+    // Память фокуса: в каком ряду стоял фокус. После возврата с карточки фильма (экран собирается заново с сохранённой
+    // прокруткой) фокус возвращается на ту же карточку того же ряда, а не на верхнюю плитку.
+    val focusMemory = rememberSaveable(
+        saver = androidx.compose.runtime.saveable.Saver<FocusMemory, String>(
+            save = { it.lastKey ?: "" },
+            restore = { s -> FocusMemory().also { m -> m.lastKey = s.ifEmpty { null } } }
+        )
+    ) { FocusMemory() }
+    LaunchedEffect(Unit) {
+        val key = focusMemory.lastKey ?: return@LaunchedEffect
+        val index = kotlinx.coroutines.withTimeoutOrNull(4_000) {
+            snapshotFlow { blocks.indexOfFirst { it.key == key } }.first { it >= 0 }
+        } ?: return@LaunchedEffect
+        if (listState.layoutInfo.visibleItemsInfo.none { it.index == index }) listState.scrollToItem(index)
+        // Ряд регистрирует своё состояние, когда попадает в композицию.
+        repeat(40) {
+            val st = focusMemory.stateOf(key)
+            if (st != null) { st.restoreFocus(); return@LaunchedEffect }
+            kotlinx.coroutines.delay(50)
+        }
+    }
+
+    androidx.compose.runtime.CompositionLocalProvider(LocalFocusMemory provides focusMemory) {
     Row(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         NavSidebar(navController)
         Column(Modifier.weight(1f).fillMaxHeight()) {
@@ -420,7 +540,7 @@ fun HomeScreen(
             LazyColumn(
                 state = listState,
                 verticalArrangement = Arrangement.spacedBy(ZenithDimens.paddingM),
-                contentPadding = PaddingValues(top = ZenithDimens.paddingL, bottom = 24.dp),
+                contentPadding = PaddingValues(top = 56.dp, bottom = 56.dp), // безопасные поля ТВ (п.32); горизонтальные 56 dp уже в рядах
                 modifier = Modifier.fillMaxSize()
             ) {
                 items(blocks, key = { it.key }) { b ->
@@ -429,22 +549,26 @@ fun HomeScreen(
                             mode = mode, filter = filter,
                             onMode = { feedVm.setMode(it) },
                             onSections = { showSections = true },
-                            onChannels = { navController.navigateToTab("channels") },
-                            onFavorites = { navController.navigateToTab("favorites") },
-                            onHistory = { navController.navigateToTab("history") },
                             onFilter = { f ->
-                                // «Всё» возвращает основную ленту; «Мой плейлист» — тоже только основная.
-                                if (mode != FeedMode.MAIN && (f == HomeContentFilter.ALL || f == HomeContentFilter.PLAYLIST)) feedVm.setMode(FeedMode.MAIN)
+                                // Фильтры «Всё/Фильмы/Сериалы» действуют внутри выбранного режима («Детское», «Новинки»);
+                                // «Мой плейлист» — это только свои источники, поэтому он возвращает основную ленту.
+                                if (mode != FeedMode.MAIN && f == HomeContentFilter.PLAYLIST) feedVm.setMode(FeedMode.MAIN)
                                 filterIdx = HomeFilters.indexOf(f).coerceAtLeast(0)
                             },
-                            onRefresh = { feedVm.reload(); viewModel.loadCatalog() },
-                            onSettings = { showSettings = true }
+                            onRefresh = { feedVm.refresh(); viewModel.loadCatalog(); refreshTick++ },
+                            onSettings = { showSettings = true },
+                            refreshState = refreshState,
+                            focusKey = b.key
                         )
                         is ContinueBlock -> if (b.playlist) ContinueRow(
-                            title = "Продолжить из плейлиста", entries = b.entries, onClick = onMovieClick,
+                            title = "Продолжить из плейлиста", entries = b.entries, sourceLabels = b.labels, focusKey = b.key,
+                            onClick = { navController.navigate("player/$it") }, onLongClick = onMovieClick,
                             icon = Icons.Default.PlaylistPlay, tint = ZenithSecondary
-                        ) else ContinueRow(title = "Продолжить просмотр", entries = b.entries, onClick = onMovieClick)
-                        is EpisodesBlock -> EpisodesRow(schedule, continueWatching) { id -> navController.navigate("series/$id") }
+                        ) else ContinueRow(
+                            title = "Продолжить просмотр", entries = b.entries, sourceLabels = b.labels, focusKey = b.key,
+                            onClick = { navController.navigate("player/$it") }, onLongClick = onMovieClick
+                        )
+                        is EpisodesBlock -> EpisodesRow(schedule, continueWatching, focusKey = b.key) { id -> navController.navigate("series/$id") }
                         is CatalogBlock -> CatalogRow(
                             title = b.title, movies = b.movies, onMovieClick = onMovieClick,
                             resolvedPosters = viewModel.resolvedPosters,
@@ -452,7 +576,8 @@ fun HomeScreen(
                             isPlaylistRow = b.playlist,
                             autoShape = b.autoShape,
                             forceWide = b.forceWide,
-                            rowKey = b.key
+                            rowKey = b.key,
+                            onMore = b.all?.let { all -> { CatalogRowHolder.open(b.title, all, b.playlist, viewModel.resolvedPosters); navController.navigate("catalog_row") } }
                         )
                         is FeedBlock -> when (val e = b.entry) {
                             is FeedEntry.Row -> PosterRow(
@@ -462,15 +587,19 @@ fun HomeScreen(
                                 onMore = { c -> navController.navigate(categoryRoute(c)) },
                                 catalog = feedVm.catalog,
                                 onVisible = { item -> feedVm.checkCatalog(item) },
-                                large = true
+                                large = true,
+                                focusKey = b.key
                             )
                             is FeedEntry.Tiles -> TileRow(e, feedVm, 56.dp, large = true) { tile -> navController.navigate(categoryRoute(tile.category)) }
                         }
-                        is NoteBlock -> Column(Modifier.padding(horizontal = 56.dp)) {
+                        is NoteBlock -> Column(Modifier.padding(start = com.platinum.ott.presentation.components.tvStartPad(56.dp), end = 56.dp)) {
                             Text(b.text, color = ZenithOnSurfaceVariant, fontSize = 14.sp)
                             if (b.actionLabel != null && b.action != null) {
                                 Spacer(Modifier.height(8.dp))
-                                FeedChip(b.actionLabel, false, b.action)
+                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    FeedChip(b.actionLabel, false, b.action)
+                                    if (b.action2Label != null && b.action2 != null) FeedChip(b.action2Label, false, b.action2)
+                                }
                             }
                         }
                     }
@@ -480,6 +609,7 @@ fun HomeScreen(
                 }
             }
         }
+    }
     }
 
     if (showSections) SectionsDialog(
@@ -494,69 +624,6 @@ fun HomeScreen(
         showSettings = false
         if (changed) feedVm.reload()
     })
-}
-
-// ---------------------------------------------------------------------------------------------
-// Верх: плитки и чипы
-// ---------------------------------------------------------------------------------------------
-
-@Composable
-internal fun HomeTop(
-    mode: FeedMode, filter: HomeContentFilter,
-    onMode: (FeedMode) -> Unit, onSections: () -> Unit, onChannels: () -> Unit,
-    onFilter: (HomeContentFilter) -> Unit, onRefresh: () -> Unit, onSettings: () -> Unit,
-    pad: Dp = 56.dp, tileSize: Dp = 118.dp,
-    /** Дополнительные плитки (на телефоне: Избранное, История, Настройки) — название и действие. */
-    extraTiles: List<Pair<String, () -> Unit>> = emptyList()
-) {
-    Column {
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = pad, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            item(key = "t_new") { HomeTile("Новинки\nМир", mode == FeedMode.NEW, { onMode(FeedMode.NEW) }, tileSize) }
-            item(key = "t_rus") { HomeTile("Новинки\nРоссия", mode == FeedMode.RUS, { onMode(FeedMode.RUS) }, tileSize) }
-            item(key = "t_kids") { HomeTile("Детское", mode == FeedMode.KIDS, { onMode(FeedMode.KIDS) }, tileSize) }
-            item(key = "t_sections") { HomeTile("Разделы", false, onSections, tileSize) }
-            item(key = "t_channels") { HomeTile("Каналы", false, onChannels, tileSize) }
-            extraTiles.forEachIndexed { i, (label, action) -> item(key = "t_extra_$i") { HomeTile(label, false, action, tileSize) } }
-        }
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = pad, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            item(key = "c_main") { FeedChip("Главная", mode == FeedMode.MAIN, { onMode(FeedMode.MAIN) }) }
-            item(key = "c_movies") { FeedChip("Фильмы", filter == HomeContentFilter.MOVIES, { onFilter(HomeContentFilter.MOVIES) }) }
-            item(key = "c_series") { FeedChip("Сериалы", filter == HomeContentFilter.SERIES, { onFilter(HomeContentFilter.SERIES) }) }
-            item(key = "c_refresh") { FeedChip("Обновить", false, onRefresh) }
-            item(key = "c_settings") { FeedChip("Настройки", false, onSettings) }
-        }
-    }
-}
-
-/** Большая квадратная плитка верхней полосы. */
-@Composable
-internal fun HomeTile(title: String, selected: Boolean, onClick: () -> Unit, size: Dp = 118.dp) {
-    var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) 1.06f else 1f, animationSpec = tween(120), label = "homeTileScale")
-    val accent = MaterialTheme.colorScheme.primary
-    val shape = RoundedCornerShape(14.dp)
-    val hue = ((title.hashCode() and 0x7fffffff) % 360).toFloat()
-    Box(
-        Modifier.size(size).zIndex(if (focused) 1f else 0f)
-            .graphicsLayer { scaleX = scale; scaleY = scale }
-            .clip(shape)
-            .background(Color.hsv(hue, 0.45f, if (selected) 0.46f else 0.34f))
-            .border(if (focused) 3.dp else if (selected) 2.dp else 0.dp, accent, shape)
-            .onFocusChanged { focused = it.isFocused }
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.BottomStart
-    ) {
-        Text(
-            title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp,
-            maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(10.dp)
-        )
-    }
 }
 
 /** Правая панель «Разделы»: Фильмы, Сериалы, Для детей и список стриминговых сервисов. */
@@ -618,31 +685,34 @@ private fun whenLabel(date: Long, now: Long): String {
 @Composable
 internal fun EpisodesRow(
     schedule: List<SeriesScheduleEntity>, history: List<WatchHistoryEntity>, pad: Dp = 56.dp, compact: Boolean = false,
+    focusKey: String? = null,
     onOpen: (String) -> Unit
 ) {
-    val now = System.currentTimeMillis()
+    // «Сейчас» обновляется раз в минуту: при долго открытой главной подписи «через 2 ч» не застывают.
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(60_000); now = System.currentTimeMillis() } }
     val ordered = remember(schedule) {
         val t = System.currentTimeMillis()
         (schedule.filter { it.nextEpisodeDate <= t }.sortedByDescending { it.nextEpisodeDate } +
             schedule.filter { it.nextEpisodeDate > t }.sortedBy { it.nextEpisodeDate }).take(20)
     }
-    val focus = rememberRowFocusState()
+    val focus = com.platinum.ott.presentation.components.rememberTrackedRowFocus(focusKey)
     Column {
         RowHeader("Выходы эпизодов", startPad = pad, large = !compact)
         LazyRow(
             state = focus.listState,
-            contentPadding = PaddingValues(horizontal = pad, vertical = 8.dp),
+            contentPadding = PaddingValues(start = com.platinum.ott.presentation.components.tvStartPad(pad), end = pad, top = 8.dp, bottom = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 16.dp),
             modifier = Modifier.rowEntry(focus)
         ) {
             itemsIndexed(ordered, key = { _, s -> s.seriesId }) { index, s ->
                 val poster = history.firstOrNull { it.seriesId == s.seriesId }?.poster?.takeIf { it.startsWith("http") }
-                val hue = ((s.seriesName.hashCode() and 0x7fffffff) % 360).toFloat()
+                val tint = com.platinum.ott.presentation.screens.feed.accentTint(s.seriesName, 0.34f)
                 FocusRowCard(
                     width = if (compact) 170.dp else 210.dp, imageHeight = if (compact) 96.dp else 118.dp, state = focus, index = index,
                     onClick = { onOpen(s.seriesId) },
                     image = {
-                        Box(Modifier.fillMaxSize().background(Color.hsv(hue, 0.45f, 0.34f)))
+                        Box(Modifier.fillMaxSize().background(tint))
                         if (poster != null) AsyncImage(model = poster, contentDescription = s.seriesName, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = if (poster != null) 0.35f else 0f)))
                         Text(
@@ -656,7 +726,7 @@ internal fun EpisodesRow(
                         val ep = if (s.seasonNum > 0 || s.episodeNum > 0) String.format(java.util.Locale.US, "S%02dE%02d · ", s.seasonNum, s.episodeNum) else ""
                         Text(
                             ep + whenLabel(s.nextEpisodeDate, now), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall, fontSize = 14.sp,
                             color = if (f) ZenithOnSurface else ZenithOnSurface.copy(alpha = 0.8f)
                         )
                     }

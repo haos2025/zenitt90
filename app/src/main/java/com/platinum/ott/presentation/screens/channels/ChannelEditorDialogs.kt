@@ -1,5 +1,7 @@
 package com.platinum.ott.presentation.screens.channels
 
+import com.platinum.ott.presentation.components.focusRingColor
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -192,7 +194,7 @@ internal fun TvActionCell(
             pressedContainerColor = accent.copy(alpha = 0.42f),
             pressedContentColor = ZenithOnSurface
         ),
-        border = ClickableSurfaceDefaults.border(focusedBorder = Border(BorderStroke(3.dp, accent))),
+        border = ClickableSurfaceDefaults.border(focusedBorder = Border(BorderStroke(3.dp, focusRingColor()))),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)
     ) {
         Row(

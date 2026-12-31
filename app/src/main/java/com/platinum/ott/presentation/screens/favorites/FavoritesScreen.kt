@@ -1,5 +1,7 @@
 package com.platinum.ott.presentation.screens.favorites
 
+import com.platinum.ott.presentation.components.focusRingColor
+
 import com.platinum.ott.ui.theme.ZenithOnSurface
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -141,7 +143,7 @@ fun FavoritesScreen(navController: NavHostController, onItemClick: (FavoriteEnti
                                     focusedContainerColor = com.platinum.ott.ui.theme.ZenithFocusContainerActive
                                 ),
                                 border = ClickableSurfaceDefaults.border(
-                                    focusedBorder = Border(androidx.compose.foundation.BorderStroke(2.dp, MaterialTheme.colorScheme.primary))
+                                    focusedBorder = Border(androidx.compose.foundation.BorderStroke(2.dp, focusRingColor()))
                                 ),
                                 scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)
                             ) {

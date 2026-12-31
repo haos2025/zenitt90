@@ -158,6 +158,7 @@ class SettingsViewModel @Inject constructor(
         val all = com.platinum.ott.ui.theme.AccentColor.entries
         setAccent(all[(all.indexOf(appearance.value.accent) + 1) % all.size])
     }
+    fun setFocusStyle(style: com.platinum.ott.ui.theme.FocusStyle) = interfacePreferences.setFocusStyle(style)
     fun setImageScale(mode: com.platinum.ott.ui.theme.ImageScaleMode) = interfacePreferences.setImageScale(mode)
     fun cycleImageScale() {
         val all = com.platinum.ott.ui.theme.ImageScaleMode.entries

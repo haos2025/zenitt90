@@ -1,5 +1,7 @@
 package com.platinum.ott.presentation.screens.sources
 
+import com.platinum.ott.presentation.components.focusRingColor
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -151,7 +153,7 @@ internal fun TvRoundButton(icon: ImageVector, description: String, onClick: () -
     Box(
         Modifier.size(size).clip(CircleShape)
             .background(if (focused) accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.07f))
-            .border(if (focused) 3.dp else 0.dp, accent, CircleShape)
+            .border(if (focused) 3.dp else 0.dp, focusRingColor(), CircleShape)
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
@@ -168,7 +170,7 @@ internal fun TvChip(text: String, selected: Boolean, onClick: () -> Unit) {
     Box(
         Modifier.clip(shape)
             .background(if (selected) accent else if (focused) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.07f))
-            .border(if (focused) 3.dp else 0.dp, if (selected) Color.White else accent, shape)
+            .border(if (focused) 3.dp else 0.dp, if (selected) Color.White else focusRingColor(), shape)
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick)
             .padding(horizontal = 22.dp, vertical = 10.dp)
@@ -184,7 +186,7 @@ internal fun TvToggle(checked: Boolean, onClick: (() -> Unit)?, focusable: Boole
     val accent = MaterialTheme.colorScheme.primary
     val shape = RoundedCornerShape(17.dp)
     var m = Modifier.size(60.dp, 34.dp).clip(shape).background(if (checked) accent else Color.White.copy(alpha = 0.16f))
-    if (focusable && onClick != null) m = m.border(if (focused) 3.dp else 0.dp, Color.White, shape).onFocusChanged { focused = it.isFocused }.clickable(onClick = onClick)
+    if (focusable && onClick != null) m = m.border(if (focused) 3.dp else 0.dp, focusRingColor(), shape).onFocusChanged { focused = it.isFocused }.clickable(onClick = onClick)
     Box(m) {
         Box(
             Modifier.padding(start = if (checked) 30.dp else 4.dp, top = 4.dp).size(26.dp).clip(CircleShape)
@@ -204,7 +206,7 @@ internal fun TvSettingRow(
     Row(
         modifier.fillMaxWidth().padding(vertical = 2.dp).clip(shape)
             .background(if (focused) Color.White.copy(alpha = 0.12f) else Color.Transparent)
-            .border(if (focused) 3.dp else 0.dp, Color.White, shape)
+            .border(if (focused) 3.dp else 0.dp, focusRingColor(), shape)
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick)
             .padding(horizontal = 22.dp, vertical = 14.dp),

@@ -157,6 +157,7 @@ dependencies {
     implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar"))))
     implementation(libs.onnxruntime.android)
     implementation(libs.androidx.profileinstaller)
+    implementation(libs.androidx.metrics.performance)
     implementation(libs.quickjs.android)
     implementation(libs.retrofit.core)
     implementation(libs.retrofit.converter.gson)

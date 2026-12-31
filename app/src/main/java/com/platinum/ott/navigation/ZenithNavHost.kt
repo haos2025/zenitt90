@@ -213,6 +213,10 @@ fun ZenithNavHost(startDestination: String, isTV: Boolean, modifier: Modifier = 
         composable("home") { if (isTV) HomeScreen(navController = navController, onMovieClick = { navController.navigate("detail/$it") }) else PhoneHomeScreen(navController) }
         // Лента подборок на TMDB (как плагин SURS для Lampa): ряды, плитки стримингов/жанров/студий.
         // Отдельной ленты больше нет — она стала главной. Маршрут оставлен как перенаправление (старые ссылки/ярлыки).
+        // «Ещё ›» у ряда каталога/плейлиста: все карточки ряда отдельным экраном.
+        composable("catalog_row") {
+            TvMenu(isTV, navController) { com.platinum.ott.presentation.screens.home.CatalogRowScreen(navController, isTV) }
+        }
         composable("feed") {
             androidx.compose.runtime.LaunchedEffect(Unit) {
                 navController.navigate("home") { popUpTo("feed") { inclusive = true }; launchSingleTop = true }

@@ -36,7 +36,7 @@ fun Modifier.tvFocus(shape: Shape = RoundedCornerShape(50), fill: Boolean = fals
         .then(
             if (focused) Modifier
                 .background(if (fill) Color.White.copy(alpha = 0.22f) else Color.Transparent, shape)
-                .border(3.dp, Color.White, shape)
+                .border(3.dp, focusRingColor(), shape)
             else Modifier
         )
 }

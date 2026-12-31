@@ -11,7 +11,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material3.Icon
@@ -48,7 +48,9 @@ fun CatalogRow(
     autoShape: Boolean = false,
     // Форма из настроек источника (true — широкие, false — постеры); null — не задана.
     forceWide: Boolean? = null,
-    rowKey: String = title
+    rowKey: String = title,
+    /** «Ещё ›» в заголовке: открыть весь ряд отдельным экраном; null — ряд показан целиком. */
+    onMore: (() -> Unit)? = null
 ) {
     val density = LocalDensity.current
     // ZenithDimens.cardWidth — @Composable get() (адаптивен по WindowSize,
@@ -58,26 +60,31 @@ fun CatalogRow(
     val cardWidth = ZenithDimens.cardWidth
     // Форма карточек в рядах — настройка «Внешний вид» (Список в рядах не имеет смысла и считается постером).
     val wideStyle = com.platinum.ott.ui.theme.LocalAppearance.current.styleOf(com.platinum.ott.ui.theme.CardSection.MOVIES) == com.platinum.ott.ui.theme.CardStyle.WIDE
-    val coversWide: Boolean? = if (autoShape) com.platinum.ott.presentation.screens.home.rememberCoversWide(rowKey, movies.map { resolvedPosters[it.id] ?: it.poster }) else null
+    val coversWide: Boolean? = if (autoShape) com.platinum.ott.presentation.screens.home.rememberCoversWide(rowKey, remember(movies) { movies.map { it.poster } }) else null
     val rowWide = forceWide ?: coversWide ?: wideStyle
     val posterWidthPx = remember(density, cardWidth) { with(density) { cardWidth.roundToPx() } }
+    // Ряд помнит последнюю карточку с фокусом и прокрутку; экран — в каком ряду фокус стоял (возврат с карточки фильма).
+    val focus = rememberTrackedRowFocus(rowKey)
+    val distinctMovies = remember(movies) { movies.distinctBy { it.id } }
 
     Column(modifier = modifier) {
         com.platinum.ott.presentation.components.RowHeader(
             title = title, startPad = 56.dp, large = true,
             icon = if (isPlaylistRow) Icons.Default.PlaylistPlay else null,
-            tint = if (isPlaylistRow) ZenithSecondary else ZenithOnSurface
+            tint = if (isPlaylistRow) ZenithSecondary else ZenithOnSurface,
+            onMore = onMore
         )
 
         LazyRow(
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding         = PaddingValues(horizontal = 56.dp, vertical = 8.dp),
+            state = focus.listState,
+            modifier = Modifier.fillMaxWidth().rowEntry(focus),
+            contentPadding         = PaddingValues(start = tvStartPad(56.dp), end = 56.dp, top = 8.dp, bottom = 8.dp),
             horizontalArrangement  = Arrangement.spacedBy(16.dp)
         ) {
-            items(
-                items = movies.distinctBy { it.id },
-                key   = { it.id }   // стабильные ключи для Compose-рекомпозиции
-            ) { movie ->
+            itemsIndexed(
+                items = distinctMovies,
+                key   = { _, m -> m.id }   // стабильные ключи для Compose-рекомпозиции
+            ) { index, movie ->
                 // Срабатывает, когда карточка КОМПОЗИРУЕТСЯ — LazyRow композирует
                 // только элементы рядом с видимой областью, так что это и есть
                 // "запрос под видимые карточки" без отдельного viewport-трекинга.
@@ -93,7 +100,9 @@ fun CatalogRow(
                     logoPadding = !isPlaylistRow && !rowWide,
                     // Форма — одна на весь ряд (rowWide); способ вписывания (Crop/Fit) — по реальной картинке.
                     wide = rowWide,
-                    autoScale = isPlaylistRow || rowWide
+                    autoScale = isPlaylistRow || rowWide,
+                    focusRequester = focus.requesterFor(index),
+                    onFocused = { focus.lastIndex = index; focus.onFocus?.invoke() }
                 )
             }
         }

@@ -6,6 +6,12 @@ import android.content.Context
 class FeedPreferences(context: Context) {
     private val prefs = context.getSharedPreferences("feed_prefs", Context.MODE_PRIVATE)
 
+    /** Кэш «есть ли карточка в каталоге» (отдельный файл — resetAll() его не трогает, это не настройка). */
+    val lookups = FeedLookupCache(context)
+
+    /** Адреса TMDB-постеров, найденные для карточек каталога (id → url), 14 дней: без «мигания» при запуске. */
+    val posterUrls = com.platinum.ott.core.TimedDiskCache(context, "poster_urls", 14L * 24 * 3600 * 1000, 1500)
+
     var mode: FeedMode
         get() = FeedMode.fromId(prefs.getString("mode", null))
         set(v) { prefs.edit().putString("mode", v.id).apply() }

@@ -48,7 +48,7 @@ fun TvFavoritePill(isFavorite: Boolean, onClick: () -> Unit, modifier: Modifier 
         ),
         border = ClickableSurfaceDefaults.border(
             border = Border(BorderStroke(1.dp, if (isFavorite) accent else Color.White.copy(alpha = 0.25f))),
-            focusedBorder = Border(BorderStroke(2.dp, Color.White))
+            focusedBorder = Border(BorderStroke(2.dp, focusRingColor()))
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)
     ) {
