@@ -195,3 +195,11 @@ dependencies {
     testImplementation(libs.mockk)
     testImplementation(libs.kotlinx.coroutines.test)
 }
+// Задачи KSP (Room) для вариантов tv/phone/debug/release пишут один и тот же файл схемы в schemas/.
+// Параллельный запуск давал сбой «JsonDecodingException … Expected colon ':', but had 'EOF'».
+// Ничего не отключаем — только выстраиваем эти задачи в очередь (порядок по имени).
+afterEvaluate {
+    tasks.matching { it.name.startsWith("ksp") && it.name.endsWith("Kotlin") }
+        .sortedBy { it.name }
+        .zipWithNext { first, second -> second.mustRunAfter(first) }
+}
