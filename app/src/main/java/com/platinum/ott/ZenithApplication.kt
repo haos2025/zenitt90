@@ -189,8 +189,10 @@ class ZenithApplication : Application(), ImageLoaderFactory, Configuration.Provi
                 val logDir = File(filesDir, "crash_logs"); logDir.mkdirs()
                 val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
                 val sw = StringWriter(); throwable.printStackTrace(PrintWriter(sw))
-                File(logDir, "crash_$ts.txt").writeText("Thread: ${thread.name}\n$sw")
-                com.platinum.ott.core.AppLog.crash("АВАРИЯ", "Поток ${thread.name}: ${throwable.javaClass.simpleName}: ${throwable.message}", throwable)
+                val ctxHeader = com.platinum.ott.core.CrashContext.header(this)
+                val tail = runCatching { com.platinum.ott.core.AppLog.asText(com.platinum.ott.core.AppLog.read(12)) }.getOrDefault("")
+                File(logDir, "crash_$ts.txt").writeText("$ctxHeader\nThread: ${thread.name}\n---\n$sw\n--- Последние записи журнала ---\n$tail")
+                com.platinum.ott.core.AppLog.crash("АВАРИЯ", ctxHeader + "Поток ${thread.name}: ${throwable.javaClass.simpleName}: ${throwable.message}", throwable)
                 pruneOldCrashLogs(logDir)
             } catch (_: Exception) {}
             defaultHandler?.uncaughtException(thread, throwable)
@@ -214,8 +216,11 @@ class ZenithApplication : Application(), ImageLoaderFactory, Configuration.Provi
             val latest = File(filesDir, "crash_logs").listFiles()?.maxByOrNull { it.lastModified() }
             if (latest != null && latest.lastModified() > lastReported) {
                 hasProblem = true
+                val crashText = latest.readText()
                 sb.append("JAVA CRASH ").append(latest.name).append('\n')
-                    .append(latest.readText().take(3500)).append('\n')
+                    .append(crashText.take(3500)).append('\n')
+                // Окно при запуске: на ТВ журнал лежит в настройках, а настройки могли быть причиной аварии.
+                com.platinum.ott.core.CrashContext.pendingReport = com.platinum.ott.core.CrashContext.summarize(crashText)
                 newest = maxOf(newest, latest.lastModified())
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

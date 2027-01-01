@@ -990,7 +990,8 @@ fun ChannelsBrowseScreen(
                         visible = categoriesVisible,
                         modifier = Modifier.zIndex(1f),
                         enter = if (smoothCats) slideInHorizontally(tween(ZenithDurationMedium)) { -it } + fadeIn(tween(ZenithDurationMedium)) else EnterTransition.None,
-                        exit = if (smoothCats) slideOutHorizontally(tween(ZenithDurationMedium)) { -it } + fadeOut(tween(ZenithDurationMedium)) else ExitTransition.None
+                        // Уход панели — быстрое затухание без сдвига: иначе она секунду висит поверх списка каналов.
+                        exit = if (smoothCats) fadeOut(tween(120)) else ExitTransition.None
                     ) {
                         Box(Modifier.width(categoriesWidth + ZenithDimens.paddingL).fillMaxHeight().padding(end = ZenithDimens.paddingL)) {
                             LazyVerticalGrid(

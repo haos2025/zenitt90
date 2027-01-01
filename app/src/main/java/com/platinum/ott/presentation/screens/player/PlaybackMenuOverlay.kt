@@ -100,6 +100,8 @@ fun PlaybackMenuOverlay(
     requestedTab: PlaybackMenuTab,
     // Эфир/архив: вкладка «Субтитры» нужна, только если у канала/передачи есть дорожки (как на телефоне).
     isLiveLike: Boolean = false,
+    /** Скорость воспроизведения: у прямого эфира её нет (у фильмов и архива — есть). */
+    speedAvailable: Boolean = true,
     onTabChange: (PlaybackMenuTab) -> Unit,
     variants: List<StreamVariant>,
     currentVariant: StreamVariant,
@@ -133,7 +135,8 @@ fun PlaybackMenuOverlay(
     // фильмы и сериалы: вкладка есть всегда (в ней можно создать субтитры).
     val showSubtitlesTab = !isLiveLike || subtitleTracks.isNotEmpty() || subtitlesEnabled
     val tabs = PlaybackMenuTab.values().toList().filter {
-        (it != PlaybackMenuTab.AUDIO || audioTracks.isNotEmpty()) && (it != PlaybackMenuTab.SUBTITLES || showSubtitlesTab)
+        (it != PlaybackMenuTab.AUDIO || audioTracks.isNotEmpty()) && (it != PlaybackMenuTab.SUBTITLES || showSubtitlesTab) &&
+            (it != PlaybackMenuTab.SPEED || speedAvailable)
     }
     // Если запомненная вкладка исчезла (сменили канал на тот, где нет субтитров/аудио) — открываем «Качество».
     val tab = if (requestedTab in tabs) requestedTab else PlaybackMenuTab.QUALITY

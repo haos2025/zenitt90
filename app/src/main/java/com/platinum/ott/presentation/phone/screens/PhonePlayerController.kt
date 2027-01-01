@@ -322,7 +322,8 @@ fun PhonePlayerController(
             audioTracks = audioTracks,
             onSelectAudio = { onSelectAudio(it); moreSheetOpen = false; moreSheetCategory = null },
             playbackSpeed = playbackSpeed,
-            onSelectSpeed = { onSelectSpeed(it); moreSheetOpen = false; moreSheetCategory = null }
+            onSelectSpeed = { onSelectSpeed(it); moreSheetOpen = false; moreSheetCategory = null },
+            speedAvailable = !isLive
         )
     }
 }
@@ -341,7 +342,8 @@ private fun MoreSettingsSheet(
     audioTracks: List<TrackOption>,
     onSelectAudio: (TrackOption) -> Unit,
     playbackSpeed: Float,
-    onSelectSpeed: (Float) -> Unit
+    onSelectSpeed: (Float) -> Unit,
+    speedAvailable: Boolean = true
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
@@ -365,7 +367,7 @@ private fun MoreSettingsSheet(
                 null -> {
                     if (audioTracks.isNotEmpty()) DialogRow("Аудиодорожка") { onSelectCategory(PlaybackMenuTab.AUDIO) }
                     DialogRow("Качество") { onSelectCategory(PlaybackMenuTab.QUALITY) }
-                    DialogRow("Скорость") { onSelectCategory(PlaybackMenuTab.SPEED) }
+                    if (speedAvailable) DialogRow("Скорость") { onSelectCategory(PlaybackMenuTab.SPEED) }
                 }
                 PlaybackMenuTab.AUDIO -> {
                     if (audioTracks.isEmpty()) Text("Только одна дорожка", color = ZenithOnSurfaceVariant, modifier = Modifier.padding(horizontal = ZenithDimens.paddingM))
@@ -373,7 +375,13 @@ private fun MoreSettingsSheet(
                 }
                 PlaybackMenuTab.QUALITY -> {
                     if (currentResolution != null) Text("Сейчас играет: $currentResolution", color = ZenithOnSurfaceVariant, modifier = Modifier.padding(horizontal = ZenithDimens.paddingM, vertical = ZenithDimens.paddingXS))
-                    variants.forEach { v -> DialogRow(v.quality + " · " + v.source, v == currentVariant) { onSelectVariant(v) } }
+                    variants.forEach { v ->
+                        val level = com.platinum.ott.presentation.screens.player.qualityLevel(v.quality)
+                        DialogRow(
+                            v.quality + " · " + v.source, v == currentVariant,
+                            leading = if (level > 0) { { com.platinum.ott.presentation.screens.player.SignalBars(level, if (v == currentVariant) MaterialTheme.colorScheme.primary else LocalContentColor.current.copy(alpha = 0.6f)) } } else null
+                        ) { onSelectVariant(v) }
+                    }
                 }
                 PlaybackMenuTab.SPEED -> {
                     listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { s ->
@@ -545,10 +553,11 @@ private fun PlaybackOptionDialog(title: String, onDismiss: () -> Unit, content: 
 }
 
 @Composable
-private fun DialogRow(label: String, isSelected: Boolean = false, subLabel: String? = null, onClick: () -> Unit) {
+private fun DialogRow(label: String, isSelected: Boolean = false, subLabel: String? = null, leading: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
     TextButton(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Column {
+            if (leading != null) { leading(); Spacer(Modifier.width(12.dp)) }
+            Column(Modifier.weight(1f)) {
                 Text(label, color = if (isSelected) MaterialTheme.colorScheme.primary else LocalContentColor.current)
                 subLabel?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = LocalContentColor.current.copy(alpha = 0.6f)) }
             }

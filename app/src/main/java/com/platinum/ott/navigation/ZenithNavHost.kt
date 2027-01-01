@@ -65,6 +65,12 @@ fun ZenithNavHost(startDestination: String, isTV: Boolean, modifier: Modifier = 
     // На ТВ экраны меняются мгновенно: стандартное затухание 700 мс держит в композиции ОБА экрана сразу, и на
     // слабой приставке («Xiaomi TV Stick») переходы — между списком каналов и плеером, между разделами — выглядят
     // как тормоза. На телефоне — прежнее поведение (то же затухание, что было по умолчанию).
+    // Для отчёта об аварии: на каком экране были.
+    androidx.compose.runtime.DisposableEffect(navController) {
+        val listener = androidx.navigation.NavController.OnDestinationChangedListener { _, d, _ -> com.platinum.ott.core.CrashContext.route = d.route }
+        navController.addOnDestinationChangedListener(listener)
+        onDispose { navController.removeOnDestinationChangedListener(listener) }
+    }
     NavHost(
         navController = navController, startDestination = startDestination, modifier = modifier,
         enterTransition = { if (isTV) EnterTransition.None else fadeIn(animationSpec = tween(700)) },

@@ -733,6 +733,7 @@ fun PlayerScreen(
                     PlaybackMenuOverlay(
                         requestedTab = state.menuTab,
                         isLiveLike = playerKindOf(movieId, state).let { it == PlayerKind.LIVE || it == PlayerKind.CATCHUP },
+                        speedAvailable = playerKindOf(movieId, state) != PlayerKind.LIVE,
                         onTabChange = { viewModel.setMenuTab(it) },
                         variants = state.variants,
                         currentVariant = state.currentVariant,

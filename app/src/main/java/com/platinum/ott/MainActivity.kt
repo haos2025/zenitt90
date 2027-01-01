@@ -145,6 +145,7 @@ class MainActivity : ComponentActivity() {
                 // которые тоже встречаются на TV-экранах (AlertDialog,
                 // CircularProgressIndicator) — уже получают тему от внешнего
                 // ZenithTheme{}, им отдельная обёртка не нужна.
+                com.platinum.ott.presentation.components.CrashReportDialog()
                 if (isTv) {
                     ZenithTvTheme(accent = appearance.accent) {
                         ZenithNavHost(
